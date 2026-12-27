@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict'
+import { expect, type Locator } from '@playwright/test'
+import { test } from './fixtures.ts'
+
+async function inView(locator: Locator) {
+  await locator.waitFor()
+  const { top, bottom, height } = await locator.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    return { top: rect.top, bottom: rect.bottom, height: window.innerHeight }
+  })
+  assert.ok(top >= 0 && bottom <= height, `${locator} at ${top}–${bottom} outside viewport 0–${height}`)
+}
+
+test('shows feedback and opens the sample view after a benchmark selection', async ({ app, page, press }) => {
+  await page.route('**/api/examples', async (route) => {
+    const response = await route.fetch()
+    const entries = await response.json()
+    entries.find((entry: { id: string }) => entry.id === 'IonStar_MaxQuant').studio = true
+    await route.fulfill({ json: entries })
+  })
+  let finish!: () => void
+  const transfer = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  await page.route('**/api/examples/IonStar_MaxQuant', async (route) => {
+    if (route.request().method() === 'GET') await transfer
+    await route.fulfill({ json: { state: 'ready' } })
+  })
+  await page.route('**/api/examples/IonStar_MaxQuant', (route) => route.fulfill({ json: { state: 'inspecting' } }), {
+    times: 1
+  })
+  await page.goto(app.url)
+  const search = page.getByRole('searchbox', { name: 'Filter benchmarks' })
+  await search.fill('single cell DIA-NN')
+  await page.getByRole('button', { name: 'Single cell', exact: true }).waitFor()
+  assert.equal(await page.locator('.example').count(), 1)
+  await search.fill('')
+  const example = page.getByRole('button', { name: 'IonStar', exact: true })
+  await example.evaluate((button) => button.scrollIntoView({ block: 'center' }))
+  // Hold the first request until the user can see the progress message, then simulate a lost connection.
+  let rejectRequest!: () => void
+  const offline = new Promise<void>((resolve) => {
+    rejectRequest = resolve
+  })
+  await page.route(
+    '**/workspaces?example=*',
+    async (route) => {
+      await offline
+      await route.abort()
+    },
+    { times: 1 }
+  )
+  await press(example)
+  try {
+    const progress = page.getByRole('progressbar')
+    await inView(progress)
+    assert.equal(await progress.evaluate((p) => (p as HTMLProgressElement).position), 0.5)
+  } finally {
+    finish()
+  }
+  try {
+    await inView(page.getByRole('status').filter({ hasText: 'Opening IonStar' }))
+  } finally {
+    rejectRequest()
+  }
+  await inView(page.getByRole('status').filter({ hasText: 'Cannot reach the prolfqua server' }))
+  for (const label of ['IonStar', 'Q Exactive']) {
+    await press(page.getByRole('button', { name: label, exact: true }))
+    await inView(page.getByRole('heading', { name: label, exact: true }))
+    await inView(page.getByRole('heading', { name: 'Sample annotation' }))
+    assert.match(page.url(), /#[a-f0-9]{48}$/)
+    assert.equal(await page.title(), label + ' · prolfqua')
+    await page.locator('#chart .heatmaplayer image').first().waitFor()
+    await page.goBack()
+    await page.getByRole('heading', { name: 'Try benchmark data' }).waitFor()
+  }
+})
+
+test('missingness updates with group edits and saved changes survive a reload', async ({ app, page, press }) => {
+  await page.goto(app.url)
+  await press(page.getByRole('button', { name: 'Q Exactive', exact: true }))
+  await page.locator('#chart .heatmaplayer image').first().waitFor()
+  await page.getByText(/2,357 without a positive intensity/).waitFor()
+  await press(page.getByRole('button', { name: 'Missingness by group' }))
+  const panels = page.locator('.group-plot')
+  await panels.nth(5).locator('.scatterlayer .js-line').first().waitFor()
+  assert.equal(await panels.count(), 6)
+  assert.equal(await panels.first().locator('.barlayer .point').count(), 4)
+  assert.match(await panels.nth(1).innerText(), /46,560/)
+  await page.getByLabel('group 1', { exact: true }).fill('A')
+  await panels.first().locator('.barlayer .point').nth(4).waitFor()
+  assert.equal(await panels.nth(3).locator('.barlayer .point').count(), 3)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const original = await page.getByLabel('name 1', { exact: true }).inputValue()
+  const name = page.getByLabel('name 1', { exact: true })
+  await name.fill('Edited sample')
+  await press(button('Save annotation'))
+  await page.getByText('Sample annotation saved.').waitFor()
+  await page.reload()
+  await name.waitFor()
+  assert.equal(await name.inputValue(), 'Edited sample')
+  await press(button('Reset'))
+  assert.equal(await name.inputValue(), original)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  page.once('dialog', dialog => dialog.accept())
+  await press(button('Delete'))
+  await page.getByRole('searchbox').waitFor()
+})
+
+test('CPTAC study 6 previews VSN and low-CV robust scaling', async ({ app, page, press }) => {
+  await page.goto(app.url)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await press(button('CPTAC study 6'))
+  await press(button('Normalization'))
+  const method = page.getByRole('combobox', { name: 'Normalization', exact: true })
+  assert.equal(await method.inputValue(), 'vsn')
+  await page.getByText('688 / 1,000', { exact: true }).waitFor()
+  await page.getByText('18.8%', { exact: true }).waitFor()
+  await press(button('Mean vs SD'))
+  await page.locator('.scatterlayer .js-line').first().waitFor()
+  await press(button('Heatmap'))
+  await page.locator('.heatmaplayer image').first().waitFor()
+  await method.selectOption('robscale_lowcv')
+  await page.getByText('18.7%', { exact: true }).waitFor()
+  assert.equal(await page.locator('.preview-error').count(), 0)
+  page.once('dialog', dialog => dialog.accept())
+  await press(button('Delete'))
+  await page.getByRole('searchbox').waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+})
+
+test('normalization keeps run numbers and respects the available DEA methods', async ({ app, page, press }) => {
+  await page.goto(app.url)
+  const upload = page.getByRole('button', { name: 'Choose ZIP file' })
+  await expect(upload).toBeEnabled({ enabled: app.caps.features.upload })
+  await press(page.getByRole('button', { name: 'Q Exactive', exact: true }))
+  await expect(page.locator('#import')).toHaveAttribute('accept', '.' + app.caps.annotationFormats.join(',.'))
+  const tab = (name: string) => page.getByRole('navigation').getByRole('button', { name, exact: true })
+  await page.getByLabel('name 1', { exact: true }).fill('Renamed')
+  await page.getByLabel('Include run 2', { exact: true }).uncheck()
+  await press(tab('Normalization'))
+  const methods = page.getByRole('combobox', { name: 'Normalization' })
+  await expect(methods.locator('option')).toHaveCount(app.caps.normalizations.length)
+  expect(await methods.locator('option').evaluateAll((options: HTMLOptionElement[]) =>
+    options.map((o) => o.value))).toEqual(app.caps.normalizations)
+  const legend = page.locator('.sample-legend')
+  await legend.waitFor()
+  assert.match(await legend.innerText(), /Renamed/)
+  assert.doesNotMatch(await legend.innerText(), /Run 2 ·/)
+  assert.match(await legend.innerText(), /Run 6 ·/)
+  await page.locator('.diagnostic-plot .scatterlayer').nth(1).waitFor()
+  assert.equal(await page.locator('.diagnostic-plot').count(), 2)
+  await press(page.getByRole('button', { name: 'Mean vs SD', exact: true }))
+  await page.getByText(/LOESS/).first().waitFor()
+  for (const plot of await page.locator('.diagnostic-plot').all()) {
+    await plot.getByText('Standard deviation', { exact: true }).waitFor()
+    assert.equal(await plot.locator('.scatterlayer .js-line').count(), 1)
+  }
+  await press(page.getByRole('button', { name: 'Heatmap', exact: true }))
+  await page.getByLabel('Sample-based imputation').check()
+  await page.locator('.heatmaplayer image').first().waitFor()
+  assert.match(await legend.innerText(), /filled/)
+  await methods.selectOption('robscale')
+  await page.locator('.stats .highlight').filter({ hasText: 'Robust scaling' }).waitFor()
+  if (!app.caps.features.dea) {
+    await expect(tab('Differential expression')).toBeDisabled()
+    await expect(page.locator('.norm-controls button.primary')).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Download APB' })).toBeDisabled()
+    await expect(page.getByText(/Differential expression is unavailable/)).toBeVisible()
+    return
+  }
+  await press(tab('Differential expression'))
+  assert.match(await page.locator('.chosen').innerText(), /Robust scaling/)
+  await page.getByRole('button', { name: 'Run analysis', exact: true }).waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+})
+
+test('empty and malformed benchmark replies identify the operation and HTTP status', async ({ app, page, press }) => {
+  await page.goto(app.url)
+  for (const [status, body, detail] of [
+    [200, '', 'empty response'],
+    [404, '', 'empty response'],
+    [502, '<html>private data</html>', 'invalid JSON'],
+    [200, '{"private data":', 'invalid JSON'],
+    [422, '{"error":"Unknown example."}', 'Unknown example.']
+  ] as const) {
+    await page.route('**/workspaces?example=*', (r) => r.fulfill({ status, body }), { times: 1 })
+    await press(page.getByRole('button', { name: 'IonStar', exact: true }))
+    const error = page.locator('.status.error')
+    await inView(error)
+    const message = await error.innerText()
+    assert.match(message, /Open benchmark/)
+    assert.ok(message.includes('POST') && message.includes(String(status)), message)
+    assert.ok(message.includes(detail), message)
+    assert.doesNotMatch(message, /private data|\/workspaces|[a-f0-9]{48}/)
+  }
+})
+
+test('a failed null split retries calibration and a lost poll resumes the same job', async ({ app, page, press }) => {
+  await page.goto(app.url)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await press(page.getByRole('button', { name: 'Q Exactive', exact: true }))
+  await press(button('Normalization'))
+  await page.locator('.diagnostic-plot .main-svg').first().waitFor()
+  const path = '**/plots/normalization'
+  const submissions: boolean[] = []
+  const polls: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/plots/normalization')) submissions.push(JSON.parse(r.postData()!).calibration)
+    else if (r.url().includes('/plots/normalization/')) polls.push(r.url())
+  })
+  await page.route(path, (r) => r.fulfill({ status: 502, body: '' }), { times: 1 })
+  await press(button('Run null-split check'))
+  const alert = page.getByRole('alert')
+  await inView(alert)
+  assert.match(await alert.innerText(), /null-split.*POST.*502/i)
+  assert.deepEqual(submissions, [true])
+  await page.route(path + '/*', (r) => r.fulfill({ status: 200, body: '' }), { times: 1 })
+  await press(button('Retry null-split check'))
+  await inView(alert.filter({ hasText: 'GET' }))
+  assert.doesNotMatch(await alert.innerText(), /[0-9a-f]{48}/)
+  assert.deepEqual(submissions, [true, true])
+  assert.equal(polls.length, 1)
+  await press(button('Resume null-split check'))
+  await page.locator('[data-label="Splits"]').filter({ hasText: '9' }).waitFor()
+  assert.deepEqual(submissions, [true, true])
+  assert.equal(new Set(polls).size, 1)
+  assert.ok(polls.length > 1)
+})
