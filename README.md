@@ -30,9 +30,7 @@ The browser downloads the plotting, Parquet and table code with the app. An open
 
 ## Serve both backends on one portal
 
-The [portal image](Dockerfile) serves the tested client at `/prolfqua` and `/prolfqua/julia`. The [router](Caddyfile) forwards the corresponding API calls to `prolfquapb-r:8000` and `prolfquapb-julia:8000` on a private network. Only the web container joins the portal network. Both backends keep their standalone endpoints and separate workspace stores.
-
-GitHub Actions builds and tests the web image on ARM64 and AMD64 after the browser tests. On main it publishes `ghcr.io/prolfqua/prolfquapb-web:sha-<full commit>`. Pin the combined digest in the application deployment alongside the R and Julia digests.
+GitHub Actions tests the client in Chromium and WebKit and uploads one npm archive. Both application images bundle that archive. The portal routes `/prolfqua` directly to `prolfquapb` (R) and `/prolfqua/julia` to `prolfquapb-jl` (Julia). For Julia the portal replaces the public prefix with `/prolfqua` and sets `X-Forwarded-Prefix: /prolfqua/julia`. Each container serves its own HTML, assets and API and has its own workspace store.
 
 ## Connect to a backend
 

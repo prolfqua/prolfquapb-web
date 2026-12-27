@@ -1,5 +1,7 @@
 # prolfquapb-web 0.1.3
 
+- The client ships as a tested npm archive bundled into the R and Julia applications. Deploying the interface requires only those two containers.
+
 - Serve the same interface at `/prolfqua` for R and `/prolfqua/julia` for Julia. Each page keeps its analyses, downloads and workspace links on its own backend.
 
 # prolfquapb-web 0.1.2
