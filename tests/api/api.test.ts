@@ -9,13 +9,12 @@ import type { Job, Workspace, Sample, QC, MissingGroup } from '../../src/types.t
 
 test('server reports the shared API version and its supported operations', () => {
   const { caps } = app()
-  const full = caps.backend === 'r'
   assert.equal(caps.apiVersion, 1)
   assert.match(caps.version, /^\d+\.\d+\.\d+/)
   assert.deepEqual(caps.normalizations, normalizations)
-  assert.deepEqual(caps.annotationFormats, full ? ['tsv', 'csv', 'xlsx'] : ['tsv', 'csv'])
+  assert.deepEqual(caps.annotationFormats, ['tsv', 'csv', 'xlsx'])
   assert.deepEqual(caps.features, {
-    annotation: true, normalization: true, upload: full, dea: full, export: full
+    annotation: true, normalization: true, upload: true, dea: true, export: true
   })
 })
 
@@ -24,15 +23,23 @@ test('both Zenodo inputs run through the mounted HTTP API on private copies', as
   const url = pageUrl + '/api'
   const api = async (path: string, method = 'GET', data?: unknown, status = 200) => {
     const res = await fetch(url + path, { method, body: data ? JSON.stringify(data) : undefined })
-    if (res.status !== status) assert.fail(path + ' ' + res.status + ' ' + (await res.text()))
+    if (res.status !== status) assert.fail(method + ' API request returned ' + res.status + ' ' + (await res.text()))
     return res
   }
   const page = await fetch(pageUrl)
   assert.equal(page.status, 200)
   assert.match(await page.text(), /src="\/prolfqua\/assets\//)
   const methods = await (await api('/methods')).json()
-  if (app().caps.features.dea) assert.ok(methods.some((m: { name: string }) => m.name === 'lm_impute'))
-  else assert.deepEqual(methods, [])
+  const expected = [
+    'binomial_firth_nested', 'binomial_nested', 'deqms', 'deqms_voom', 'firth', 'hurdle_nested',
+    'limma', 'limma_impute', 'limma_voom', 'limma_voom_impute', 'limpa', 'limpa_nested', 'lm',
+    'lm_impute', 'lmer_nested', 'rfit', 'rfit_impute', 'rlm', 'ropeca_nested', 'ropecaV2_nested'
+  ]
+  assert.deepEqual(methods.map((m: { name: string }) => m.name).sort(), expected.sort())
+  for (const method of methods) {
+    assert.equal(method.needs, method.name.endsWith('_nested') ? 'nested' : 'aggregated')
+    assert.equal(method.schema.properties.name.const, method.name)
+  }
   const external = await fetch(url + '/workspaces?example=QExactive_MaxQuant', {
     method: 'POST',
     headers: { Origin: 'https://example.org' }
@@ -86,14 +93,6 @@ test('both Zenodo inputs run through the mounted HTTP API on private copies', as
       assert.deepEqual(summary[groups.indexOf('A')].counts, [28753, 7767, 5306, 4734])
       const csv = await fetch(url + path + '/annotation/csv', { method: 'POST', body: 'file,group\ns1,A\n' })
       assert.deepEqual(await csv.json(), [{ file: 's1', group: 'A' }])
-    }
-    if (!app().caps.features.dea) {
-      await api(path + '/dea/first', 'PUT', {}, 501)
-      await api(path + '/download', 'GET', undefined, 501)
-      await api(path, 'DELETE')
-      await api(path, 'GET', undefined, 404)
-      assert.deepEqual(await readFile(source), before)
-      continue
     }
     const request = {
       samples: a,

@@ -2,7 +2,7 @@
 
 The TypeScript client for prolfquapb runs in the browser. R and Julia serve the same [Lit app](src/app.ts) at `/prolfqua`. All [API calls](src/api.ts) use the page's origin and the prefix `/prolfqua/api`. Choose the server by URL. Workspace links belong to the server that created them and give their holder edit access.
 
-The client and tests originated in [fgcz/prolfquapb at 0678697](https://github.com/fgcz/prolfquapb/tree/067869769c485bf79918a473b97905f5cbe02d6f/web). The npm package is private.
+The client and tests originated in [prolfqua/prolfquapb at 0678697](https://github.com/prolfqua/prolfquapb/tree/067869769c485bf79918a473b97905f5cbe02d6f/web). The source is public. The package is marked private to prevent publication to the npm registry.
 
 ## Build and test the client alone
 
@@ -20,7 +20,7 @@ The build type-checks the app, test suites and scripts and writes static files t
 
 ## Connect to a backend
 
-Keep `prolfquapb-web`, `prolfquapb` (R server and staged examples) and `prolfqua-jl` (Julia server) as sibling checkouts. Build the UI once. Follow the [R setup](https://github.com/fgcz/prolfquapb#browser) for dependencies and staging. Only run `Rscript --vanilla examples.R` in `prolfquapb/web` for initial preparation. It replaces the staged examples. Both servers read those inputs and keep separate private workspace trees.
+Keep `prolfquapb-web`, [prolfquapb](https://github.com/prolfqua/prolfquapb) (R server and staged examples) and [prolfqua-jl](https://github.com/prolfqua/prolfqua-jl) (Julia server) as sibling checkouts. Build the UI once. Follow the [R setup](https://github.com/prolfqua/prolfquapb#browser) for dependencies and staging. Only run `Rscript --vanilla examples.R` in `prolfquapb/web` for initial preparation. It replaces the staged examples. Both servers read those inputs and keep separate private workspace trees.
 
 | Server | Start from this directory in a separate terminal | App | Development proxy |
 | --- | --- | --- | --- |
@@ -43,7 +43,7 @@ npm run test:e2e
 
 The last command runs [all eight projects](playwright.config.ts). Combine `chromium` or `webkit`, optional `-mobile`, and `-r` or `-julia`. Desktop uses mouse input at 1280 × 800. Mobile uses touch at 375 × 667. These tests emulate mobile devices in browser engines.
 
-[Browser tests](tests/e2e/benchmarks.spec.ts) cover benchmark selection, edits and reload, group plots, CPTAC VSN, method changes, failure messages and calibration retry. [API tests](tests/api/) check the capabilities, catalogue, QC, error messages and normalization on both servers. They also exercise the full analysis and export round trip on R. Numerical parity checks live with the Julia server.
+[Browser tests](tests/e2e/benchmarks.spec.ts) cover benchmark selection, edits and reload, group plots, CPTAC VSN, method changes, failure messages and calibration retry. They run a Q Exactive analysis, inspect the plot and table, and reopen the fit. [API tests](tests/api/) check both servers' method lists, QC, error messages, normalization, analyses, comparisons, exports and ZIP round trips. Run `make -C ../prolfqua-jl compare-analysis` for numerical and cross-server checks.
 
 ## API version 1
 
@@ -51,12 +51,15 @@ The last command runs [all eight projects](playwright.config.ts). Combine `chrom
 
 | Capability | R | Julia |
 | --- | --- | --- |
-| Annotation | CSV, TSV, XLSX | CSV, TSV |
+| Annotation | CSV, TSV, XLSX | CSV, TSV, XLSX |
 | Normalization | VSN, robust scaling, low-CV robust scaling, log2 | Same four methods |
-| ZIP upload, differential expression, APB export | Available | Unavailable |
+| ZIP upload, differential expression, APB export | Available | Available |
+| Analysis methods | 20 | Same 20 names with backend-specific options |
+
+Both analysis backends read APB Parquet. For an existing APB MuData file, run `apb2 reformat scored.h5mu result.parquet` before staging the result. The optional APB Studio adapter in the R server runs this command on first use.
 
 The two older Q Exactive FragPipe benchmarks lack a recognized intensity mapping in Julia. Their Overview works. Normalization needs a valid mapping for the selected input.
 
 ## Package a build
 
-`npm pack` rebuilds the client and packages the static files in `package/dist/`. To update the R Docker image, bump the client version, run `npm pack --pack-destination ../prolfquapb/web/ui`, update the archive name in the R Dockerfile and remove the superseded archive. The image and the Julia server can consume the same files without installing Node.
+`npm pack` rebuilds the client and packages the static files in `package/dist/`. To update both Docker images, bump the client version and copy the same archive to `web/ui` in each backend repository. Update both Dockerfiles and remove the superseded archive. Neither container needs Node at runtime.
