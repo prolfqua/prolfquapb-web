@@ -62,6 +62,14 @@ export interface Workspace extends Info {
   id: string
   jobs: Job[]
 }
+export interface ClusterTree {
+  merge: [number, number][]
+  height: number[]
+}
+export interface AbundanceTree extends ClusterTree {
+  order: number[]
+  filled: boolean
+}
 export interface QC {
   level: string
   counts: Record<string, number>[]
@@ -72,7 +80,7 @@ export interface QC {
     rows: string[]
     runs: number[]
     labels: string[]
-    tree: { merge: [number, number][]; height: number[] } | null
+    tree: ClusterTree | null
   }
   pca: { coords: number[][]; variance: number[]; features: number } | null
   missing: number[]
@@ -84,13 +92,21 @@ export interface Result {
   peptide_Id?: string
   fasta_gene_names?: string
   contrast: string
-  estimate: number
+  estimate: number | null
   FDR: number | null
   significant: boolean
 }
+export interface AlignedResult {
+  protein_Id?: string
+  peptide_Id?: string
+  contrast: string
+  method: string
+  effect: number | null
+  FDR: number | null
+}
 export interface Comparison {
   coverage: { estimated_by: string; pairs: number }[]
-  aligned: Record<string, unknown>[]
+  aligned: AlignedResult[]
   conflicts: Record<string, unknown>[]
 }
 
@@ -128,6 +144,9 @@ export interface Preview {
     features: string[]
     observed: (number | null)[][]
     imputed: number[][]
+    rowOrder: number[]
+    rowsFilled: boolean
+    columnTree: AbundanceTree | null
     pca: QC['pca']
     filledPca: QC['pca']
     missing: number[]

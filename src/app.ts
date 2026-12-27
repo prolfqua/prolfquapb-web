@@ -3,6 +3,7 @@ import { live } from 'lit/directives/live.js'
 import './app.css'
 import './attribution.ts'
 import { sampleLabel, sampleColor } from './labels.ts'
+import { groups as significanceGroups, pairedResults } from './comparison.ts'
 import { api, base, get, prepareExample, readTable, uploadAPB, workspaces } from './api.ts'
 import { contrasts, designTable, editableRows, groups, importTable, term } from './design.ts'
 import { normalizations, type Normalization, type Preview, type PreviewJob } from './types.ts'
@@ -30,6 +31,7 @@ function exampleSize({ levels }: Example) {
 const value = (e: Event) => (e.target as HTMLInputElement).value
 const links = ['Overview', 'Normalization', 'Differential expression']
 const analyses = ['New analysis', 'Results', 'Compare']
+const sections = { plots: 'Scatterplots', conflicts: 'Conflict flags', aligned: 'Aligned results' }
 const diagnostics = ['Densities', 'Heatmap', 'PCA', 'Variability', 'Mean vs SD']
 const normalLabels: Record<Normalization, string> = {
   vsn: 'VSN',
@@ -85,7 +87,10 @@ class ProlfquaApp extends LitElement {
   private contrast = ''
   private comparison?: Comparison
   private pair: string[] = []
-  private section: 'aligned' | 'conflicts' = 'conflicts'
+  private section: keyof typeof sections = 'plots'
+  private axes = ['', '']
+  private comparisonContrast = ''
+  private paired?: ReturnType<typeof pairedResults>
   private table?: { destroy: () => void }
   private revision = 0
   private changed = false
@@ -323,25 +328,32 @@ class ProlfquaApp extends LitElement {
       groups.hidden = false
       await charts.missingGroups(groups, this.groupSummary.data, this.qc!.features)
     }
-    if (chart) {
+    if (chart && grid) {
+      const { resultsTable } = await import('./table.ts')
+      if (this.revision !== rev) return
+      const rows = this.result.filter((r) => r.contrast === this.contrast)
+      const selection = this.querySelector<HTMLElement>('#feature-selection')!
+      const table = await resultsTable(grid, chart, selection, rows)
+      if (this.revision === rev) this.table = table
+      else table.destroy()
+    } else if (chart) {
       const charts = await import('./charts.ts')
       if (this.revision !== rev) return
-      if (this.tab === 'Overview') {
-        await charts.quality(chart, this.qc!, this.overviewSamples, this.chart)
-      } else
-        await charts.volcano(
-          chart,
-          this.result.filter((r) => r.contrast === this.contrast)
-        )
-    }
-    if (grid) {
+      await charts.quality(chart, this.qc!, this.overviewSamples, this.chart)
+    } else if (grid && this.comparison && this.section !== 'plots') {
       const { table } = await import('./table.ts')
       if (this.revision !== rev) return
-      const rows =
-        this.tab === 'Results'
-          ? this.result.filter((r) => r.contrast === this.contrast)
-          : this.comparison![this.section]
-      this.table = table(grid, rows)
+      this.table = table(grid, this.comparison[this.section])
+    }
+    const scatterplots = this.querySelectorAll<HTMLElement>('.comparison-plot')
+    if (scatterplots.length && this.paired) {
+      const charts = await import('./charts.ts')
+      if (this.revision !== rev) return
+      const { fc, fdr } = this.paired
+      await Promise.all([
+        charts.agreement(scatterplots[0], fc, this.axes, 'Log₂ FC'),
+        charts.agreement(scatterplots[1], fdr, this.axes, 'FDR')
+      ])
     }
   }
   private async show(name: string) {
@@ -382,8 +394,15 @@ class ProlfquaApp extends LitElement {
   private compare() {
     void this.task('Comparing analyses…', async () => {
       this.comparison = await get<Comparison>('Compare analyses', this.path + '/comparison?dea=' + this.pair.join(','))
-      await this.draw()
+      this.axes = this.pair.slice(0, 2)
+      this.comparisonContrast = this.comparison.aligned[0].contrast
+      this.section = 'plots'
+      await this.updatePairs()
     })
+  }
+  private updatePairs() {
+    this.paired = pairedResults(this.comparison!.aligned, this.comparisonContrast, this.axes[0], this.axes[1])
+    return this.draw()
   }
   private resetPreview() {
     this.previews.clear()
@@ -959,6 +978,7 @@ class ProlfquaApp extends LitElement {
                         )}
                       </div>
                       <div id="chart"></div>
+                      <div id="feature-selection" class="muted" role="status"></div>
                       <div id="grid"></div>
                     `
                   : nothing
@@ -966,6 +986,45 @@ class ProlfquaApp extends LitElement {
             `
       }
     </section>`
+  }
+
+  private scatterplots() {
+    const { fc, fdr, total } = this.paired!
+    const contrasts = [...new Set(this.comparison!.aligned.map((r) => r.contrast))]
+    return html`<div class="line comparison-controls">
+        <label>Contrast
+          <select @change=${(e: Event) => {
+            this.comparisonContrast = value(e)
+            void this.updatePairs()
+          }}>
+            ${contrasts.map((c) => html`<option .selected=${c === this.comparisonContrast}>${c}</option>`)}
+          </select>
+        </label>
+        ${this.pair.length > 2 ? ['X', 'Y'].map((axis, i) => html`<label>${axis} analysis
+          <select @change=${(e: Event) => {
+            if (value(e) === this.axes[1 - i]) this.axes[1 - i] = this.axes[i]
+            this.axes[i] = value(e)
+            void this.updatePairs()
+          }}>
+            ${this.pair.map((name) => html`<option .selected=${name === this.axes[i]}>${name}</option>`)}
+          </select>
+        </label>`) : nothing}
+        <div class="line sample-legend">
+          <strong>FDR &lt; 0.1</strong>
+          ${Object.entries(significanceGroups).map(([key, g]) =>
+            key === 'untested' && !fc.some((p) => p.group === key) ? nothing :
+              html`<span class="chip"><i style=${'background:' + g.color}></i>${g.label}</span>`)}
+        </div>
+      </div>
+      <div class="plots-grid comparisons">
+        ${[fc, fdr].map((points, i) => html`<div>
+          <div class="line">
+            <h3>${i ? 'FDR vs FDR' : 'Log₂ FC vs log₂ FC'}</h3>
+            <span class="muted">${format(points.length)} paired · ${format(total - points.length)} omitted</span>
+          </div>
+          <div class="comparison-plot"></div>
+        </div>`)}
+      </div>`
   }
 
   private compareView() {
@@ -978,13 +1037,15 @@ class ProlfquaApp extends LitElement {
             html`<label class="chip">
               <input
                 type="checkbox"
+                ?disabled=${!!this.busy}
                 .checked=${this.pair.includes(j.name)}
                 @change=${() => {
                   this.pair = this.pair.includes(j.name)
                     ? this.pair.filter((n) => n !== j.name)
                     : [...this.pair, j.name]
                   this.comparison = undefined
-                  this.requestUpdate()
+                  this.paired = undefined
+                  void this.draw()
                 }}
               />${j.name} · ${j.settings.level}</label
             >`
@@ -1001,7 +1062,7 @@ class ProlfquaApp extends LitElement {
                 >
               </div>
               <div class="toolbar">
-                ${(['conflicts', 'aligned'] as const).map(
+                ${(Object.keys(sections) as (keyof typeof sections)[]).map(
                   (k) =>
                     html` <button
                       class=${this.section === k ? 'marked' : ''}
@@ -1010,11 +1071,11 @@ class ProlfquaApp extends LitElement {
                         void this.draw()
                       }}
                     >
-                      ${k === 'conflicts' ? 'Conflict flags' : 'Aligned results'}
+                      ${sections[k]}
                     </button>`
                 )}
               </div>
-              <div id="grid"></div>`
+              ${this.section === 'plots' ? this.scatterplots() : html`<div id="grid"></div>`}`
           : nothing
       }
     </section>`
@@ -1101,12 +1162,16 @@ class ProlfquaApp extends LitElement {
     const plot = this.diagnostic
     const views = preview.views
     const labels = this.includedLabels
+    const heatmap = plot === 'Heatmap'
+    const order = heatmap && views.columnTree ? views.columnTree.order.map((i) => i - 1) : this.samples.map((_, i) => i)
+    const input = this.settings.values === 'protein' ? 'Protein' : 'Peptide'
+    const filledAxes = [views.rowsFilled && 'rows', views.columnTree?.filled && 'columns'].filter(Boolean)
     const headings =
       plot === 'Variability'
         ? ['Raw CV', 'Log₂ SD', 'Normalized SD']
         : ['Densities', 'Mean vs SD'].includes(plot)
           ? ['Before · log₂', 'After · ' + normalLabels[this.settings.normalization]]
-          : [plot]
+          : [heatmap ? input + ' abundance · ' + normalLabels[this.settings.normalization] : plot]
     const pca = this.impute ? views.filledPca : views.pca
     return html`<section class="panel">
       <div class="toolbar plots">
@@ -1139,10 +1204,13 @@ class ProlfquaApp extends LitElement {
               <p class="muted">
                 Fill missing values with each sample’s first percentile for these two plots only.
                 ${
-                  plot === 'Heatmap'
-                    ? 'Rows are the ' +
-                      views.features.length +
-                      ' most variable observed features, scaled by row. Gray cells are missing.'
+                  heatmap
+                    ? html`Showing the ${format(views.features.length)} ${input.toLowerCase()}s with the highest raw CV
+                        across included runs. Colors show normalized row z-scores. The strip shows sample groups.
+                        Rows and samples are clustered by complete linkage using Euclidean distance.
+                        ${filledAxes.length ? 'Clustering uses filled values for ' + filledAxes.join(' and ') +
+                          ' because some pairs have no shared measurements.' : ''}
+                        ${this.impute ? '' : 'Gray cells are missing.'}`
                     : pca
                       ? 'PCA uses ' + format(pca.features) + ' complete features.'
                       : ''
@@ -1166,7 +1234,7 @@ class ProlfquaApp extends LitElement {
             </p>`
           : nothing
       }
-      <div class="plots-grid">
+      <div class=${heatmap ? 'plots-grid abundance' : 'plots-grid'}>
         ${headings.map(
           (h) =>
             html`<div>
@@ -1204,9 +1272,9 @@ class ProlfquaApp extends LitElement {
         plot === 'Mean vs SD' || plot === 'Variability'
           ? nothing
           : html`<div class="line sample-legend">
-              ${this.samples.map(
-                (s, i) =>
-                  html`<span class="chip" title=${s.name}>
+              ${order.map((i) => {
+                const s = this.samples[i]
+                return html`<span class="chip" title=${s.name}>
                     <i style=${'background:' + sampleColor(this.samples, s)}></i>
                     ${labels[i]} ·
                     ${s.group}${
@@ -1215,7 +1283,7 @@ class ProlfquaApp extends LitElement {
                         : ''
                     }
                   </span>`
-              )}
+              })}
             </div>`
       }
     </section>`

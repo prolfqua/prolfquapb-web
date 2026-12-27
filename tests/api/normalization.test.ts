@@ -40,7 +40,13 @@ test('preview uses included samples and leaves workspace annotations and analyse
     assert.ok(trend.y.every(Number.isFinite))
   }
   assert.notDeepEqual(p.trendBefore, p.trendAfter)
-  assert.equal(p.views.observed.length, 100)
+  assert.equal(p.views.observed.length, 500)
+  assert.deepEqual([...p.views.rowOrder].sort((a, b) => a - b), Array.from({ length: 500 }, (_, i) => i + 1))
+  const tree = p.views.columnTree
+  assert.ok(tree)
+  assert.equal(tree.merge.length, 4)
+  assert.equal(tree.height.length, 4)
+  assert.deepEqual([...tree.order].sort((a, b) => a - b), [1, 2, 3, 4, 5])
   assert.equal(p.views.imputed[0].length, 5)
   assert.ok(p.views.observed.flat().includes(null))
   assert.ok(p.views.imputed.flat().every(Number.isFinite))

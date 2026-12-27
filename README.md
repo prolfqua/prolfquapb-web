@@ -20,6 +20,14 @@ The build type-checks the app, test suites and scripts and writes static files t
 
 The browser downloads the plotting, Parquet and table code with the app. An open tab can still draw plots after a new release removes the old assets. The standalone browser tests simulate this by returning HTTP 404 for all asset requests after the benchmark picker appears.
 
+## Explore results
+
+**Normalization → Heatmap** ranks features by CV (sample SD divided by mean of the observed raw intensities across included runs). It displays up to 500 variable features as normalized row z-scores. Complete-linkage clustering uses Euclidean distances on those scores. When two rows or two samples have no shared measurements, the corresponding axis uses sample first-percentile filling for clustering. Toggling imputation keeps the same order. Only the sample dendrogram is drawn.
+
+**Results** links the volcano and the table for the selected contrast. Select a point to locate its row, select a row to highlight its point, or filter the table to restrict the plotted features.
+
+**Compare → Scatterplots** matches feature IDs within one contrast. The fold-change and FDR panels each use the features with finite values in both analyses for that metric. The dotted line marks equality. Colors indicate which analysis has FDR below 0.1. When you compare more than two analyses, choose the X and Y analyses for the plots. Coverage and the two tables still include every selected analysis.
+
 ## Connect to a backend
 
 Keep `prolfquapb-web`, [prolfquapb](https://github.com/prolfqua/prolfquapb) (R server and staged examples) and [prolfqua-jl](https://github.com/prolfqua/prolfqua-jl) (Julia server) as sibling checkouts. Build the UI once. Follow the [R setup](https://github.com/prolfqua/prolfquapb#browser) for dependencies and staging. Only run `Rscript --vanilla examples.R` in `prolfquapb/web` for initial preparation. It replaces the staged examples. Both servers read those inputs and keep separate private workspace trees.

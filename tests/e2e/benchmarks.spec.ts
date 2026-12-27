@@ -147,6 +147,11 @@ test('Q Exactive renders six VSN curves before and after switching plots', async
   await checkDensities()
   await press(button('Heatmap'))
   await plots.locator('.heatmaplayer image').first().waitFor()
+  await expect(plots.locator('.xy2 .scatterlayer .js-line')).toHaveCount(5)
+  await expect(plots.locator('.x2y .scatterlayer .js-line')).toHaveCount(0)
+  await expect(page.getByText(/500 peptides with the highest raw CV/)).toBeVisible()
+  await expect(plots.locator('.layer-above .shapelayer path')).toHaveCount(6)
+  await expect(plots.locator('.xtick text')).toHaveCount(6)
   await press(button('Densities'))
   await checkDensities()
 })
@@ -243,7 +248,7 @@ test('a failed null split retries calibration and a lost poll resumes the same j
   assert.ok(polls.length > 1)
 })
 
-test('Q Exactive runs lm_impute, plots the contrasts and reopens the saved fit', async ({ app, page, press }) => {
+test('Q Exactive links the volcano to the table, compares two fits and reopens them', async ({ app, page, press }) => {
   await page.goto(app.url)
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await press(button('Q Exactive'))
@@ -255,10 +260,60 @@ test('Q Exactive runs lm_impute, plots the contrasts and reopens the saved fit',
   await page.locator('#chart .main-svg').first().waitFor()
   await page.locator('#grid .tabulator-row').first().waitFor()
   await expect(page.getByRole('link', { name: 'Download APB' })).toBeVisible()
+  const protein = '[tabulator-field="protein_Id"]'
+  const rows = page.locator('#grid .tabulator-row')
+  const first = rows.first().locator(protein)
+  const name = await first.innerText()
+  await press(rows.first().locator('.tabulator-cell').first())
+  const selection = page.locator('#feature-selection')
+  await expect(selection).toContainText(name)
+  await expect(page.locator('#chart .scatterlayer .point')).toHaveCount(1)
+  await press(page.locator('#grid .tabulator-col[tabulator-field="FDR"] .tabulator-col-title'))
+
+  // Click a real plotted protein after sorting. The trace index is not its table position.
+  const chart = page.locator('#chart')
+  const target = await chart.evaluate((el) => {
+    type Axis = { _offset: number; d2p: (v: number) => number }
+    type Graph = { data: { name: string; x: number[]; y: number[]; text: string[] }[]
+      _fullLayout: { xaxis: Axis; yaxis: Axis } }
+    const graph = el as unknown as Graph
+    const trace = graph.data.find((d) => d.name === 'Higher')!
+    const i = trace.y.indexOf(Math.max(...trace.y))
+    const { xaxis: x, yaxis: y } = graph._fullLayout
+    return { id: trace.text[i], x: x._offset + x.d2p(trace.x[i]), y: y._offset + y.d2p(trace.y[i]) }
+  })
+  await chart.click({ position: { x: target.x, y: target.y } })
+  await expect(selection).toContainText(target.id)
+  await expect(page.locator('#grid .tabulator-selected').locator(protein)).toHaveText(target.id)
+  const filter = page.locator('#grid .tabulator-col' + protein + ' input')
+  await filter.fill(target.id)
+  await filter.press('Enter')
+  await expect(rows).toHaveCount(1)
+  await expect.poll(() => chart.evaluate((el) =>
+    (el as unknown as { data: { x: number[] }[] }).data.reduce((n, d) => n + d.x.length, 0))).toBe(1)
+
+  await press(button('New analysis'))
+  await page.getByRole('combobox', { name: 'Method', exact: true }).selectOption('limma')
+  await press(button('Run analysis'))
+  await button('analysis_2 · done').waitFor()
+  await rows.first().waitFor()
+  await press(page.locator('.subnav').getByRole('button', { name: 'Compare' }))
+  await press(page.locator('button.primary'))
+  await expect(page.locator('.comparison-plot .xtitle')).toHaveText(['analysis_1 · Log₂ FC', 'analysis_1 · FDR'])
+  await expect(page.locator('.comparison-plot .ytitle')).toHaveText(['analysis_2 · Log₂ FC', 'analysis_2 · FDR'])
+  await expect(page.locator('.comparison-plot .shapelayer path')).toHaveCount(2)
+  await press(button('Conflict flags'))
+  await rows.first().waitFor()
+  await press(button('Aligned results'))
+  await page.locator('.tabulator-col[tabulator-field="effect"]').waitFor()
+  await press(button('Scatterplots'))
+  await expect(page.locator('.comparison-plot .xtitle')).toHaveCount(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.reload()
   await press(button('Differential expression'))
   await press(page.getByRole('button', { name: /^Results/ }))
   await button('analysis_1 · done').waitFor()
+  await press(button('analysis_1 · done'))
   await page.locator('#grid .tabulator-row').first().waitFor()
   page.once('dialog', dialog => dialog.accept())
   await press(button('Delete analysis'))

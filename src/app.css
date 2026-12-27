@@ -160,6 +160,7 @@ dialog::backdrop { background:#152e46aa }
 .diagnostic-plot,.group-plot { height:340px }
 .group-plots > h3 { border-top:1px solid var(--line); padding-top:16px; margin:16px 0 12px }
 .plots-grid > div:only-child .diagnostic-plot { height:475px }
+.plots-grid.abundance > div:only-child .diagnostic-plot { height:clamp(580px,70vh,830px) }
 .fill { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:550 }
 .sample-legend { gap:6px; margin-top:10px }
 .sample-legend i,.key { display:inline-block; width:10px; height:10px; border-radius:50% }
@@ -203,3 +204,10 @@ dialog::backdrop { background:#152e46aa }
 .status progress { display:block; width:100%; height:9px; margin-top:8px; accent-color:var(--blue) }
 @media (prefers-reduced-motion: reduce) { .pending:before { animation:none } }
 .example-search { width:100%; margin-top:10px; min-height:40px; padding:8px 12px }
+.comparison-controls { margin:16px 0 22px; font-size:14px }
+.comparison-controls .sample-legend { margin:0 }
+.comparison-controls label { display:flex; gap:8px; align-items:center; max-width:100% }
+.comparison-controls select { min-width:0; max-width:100% }
+.comparison-plot { width:100%; aspect-ratio:1; max-height:570px; margin-top:6px }
+#feature-selection { margin-top:6px; overflow-wrap:anywhere }
+#grid .tabulator-row.tabulator-selected { background:#d8ecff; box-shadow:inset 4px 0 var(--blue); color:var(--ink) }

@@ -72,3 +72,47 @@ test('an open tab can still draw both density plots after the server replaces it
   }
   expect(errors).toEqual([])
 })
+
+test('comparison plots use a distinct pair of analyses and one contrast at a time', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const features = { ...caps.features, dea: true }
+  const method = { name: 'lm_impute', needs: 'aggregated', schema: { properties: {} } }
+  const settings = { level: 'protein', values: 'peptide', normalization: 'log2', method }
+  const jobs = ['one', 'two', 'three'].map((name) => ({ name, settings, state: 'done' }))
+  const id = 'b'.repeat(48)
+  const ws = { label: 'Comparison', id, jobs, levels: { peptide: 3 }, runs: 2 }
+  const samples = ['A', 'B'].map((group) => ({ file: group, name: group, group, subject: '', CONTROL: '' }))
+  const qc = {
+    level: 'peptide', features: 3, complete: 3, unmeasured: 0,
+    counts: samples.map(() => ({ peptide: 3 })), missing: [0, 0],
+    heatmap: { rows: [], runs: [1, 2], labels: [], tree: null }
+  }
+  const aligned = ['first', 'second'].flatMap((contrast) => jobs.map(({ name }, i) => ({
+    contrast, method: name, protein_Id: 'P1', effect: i - 1, FDR: contrast === 'first' ? i / 10 : null
+  })))
+  await page.route('**/api/capabilities', (route) => route.fulfill({ json: { ...caps, features } }))
+  await page.route('**/api/methods', (route) => route.fulfill({ json: [method] }))
+  await page.route('**/api/workspaces/' + id, (route) => route.fulfill({ json: ws }))
+  await page.route('**/annotation{,/original}', (route) => route.fulfill({ json: samples }))
+  await page.route('**/plots/qc', (route) => route.fulfill({ json: qc }))
+  await page.route('**/comparison?dea=one,two,three', (route) =>
+    route.fulfill({ json: { aligned, conflicts: [], coverage: [] } }))
+  await page.goto('/prolfqua#' + id)
+  await page.getByRole('button', { name: 'Differential expression' }).click()
+  await page.locator('.subnav').getByRole('button', { name: 'Compare' }).click()
+  await page.getByLabel('three · protein').check()
+  await page.locator('button.primary').click()
+  const charts = page.locator('.comparison-plot')
+  await expect(charts.locator('.xtitle')).toHaveText(['one · Log₂ FC', 'one · FDR'])
+  await page.getByLabel('X analysis').selectOption('two')
+  await expect(charts.locator('.ytitle')).toHaveText(['one · Log₂ FC', 'one · FDR'])
+  await page.getByLabel('Y analysis').selectOption('three')
+  await expect(charts.locator('.ytitle')).toHaveText(['three · Log₂ FC', 'three · FDR'])
+  await page.getByRole('combobox', { name: 'Contrast', exact: true }).selectOption('second')
+  await expect(charts.last()).toHaveText(/No features have FDR/)
+  await expect(charts.first().locator('.xtitle')).toHaveText('two · Log₂ FC')
+  await page.getByRole('combobox', { name: 'Contrast', exact: true }).selectOption('first')
+  await expect(charts.last().locator('.xtitle')).toHaveText('two · FDR')
+  expect(errors).toEqual([])
+})

@@ -1,6 +1,7 @@
 import Plotly from 'plotly.js-dist-min'
 import type { Data, Layout } from 'plotly.js'
-import type { QC, Sample, Result, Preview, Curve, MissingGroup } from './types.ts'
+import type { QC, Sample, Result, Preview, Curve, MissingGroup, ClusterTree } from './types.ts'
+import { groups, type PairedPoint } from './comparison.ts'
 import { palette, sampleLabel, sampleColor } from './labels.ts'
 
 const layout: Partial<Layout> = {
@@ -120,8 +121,8 @@ export function quality(el: HTMLElement, qc: QC, samples: Sample[], plot: string
 }
 
 // hclust numbers leaves by negative sample index and internal nodes by merge order.
-function columnTree(runs: number[], tree: NonNullable<QC['heatmap']['tree']>): Data {
-  const nodes = new Map(runs.map((id, x) => [-id, { x, y: 0 }]))
+function columnTree(order: number[], tree: ClusterTree): Data {
+  const nodes = new Map(order.map((id, x) => [-id, { x, y: 0 }]))
   const x: number[] = []
   const y: number[] = []
   tree.merge.forEach(([left, right], index) => {
@@ -142,6 +143,58 @@ function columnTree(runs: number[], tree: NonNullable<QC['heatmap']['tree']>): D
     hoverinfo: 'skip',
     showlegend: false
   }
+}
+
+function abundanceHeatmap(views: Preview['views'], samples: Sample[], names: string[], impute: boolean) {
+  const { rowOrder: rows, columnTree: tree } = views
+  const runs = tree?.order ?? samples.map((_, i) => i + 1)
+  const matrix = impute ? views.imputed : views.observed
+  const z = rows.map((row) => runs.map((run) => matrix[row - 1][run - 1]))
+  let limit = 0
+  for (const row of z) for (const value of row) if (value != null) limit = Math.max(limit, Math.abs(value))
+  const labels = runs.map((id) => names[id - 1])
+  const x = runs.map((_, i) => i)
+  const data: Data[] = [{
+    type: 'heatmap',
+    x,
+    y: rows.map((_, i) => i),
+    z,
+    zmin: -limit,
+    zmax: limit,
+    colorscale: [[0, '#2166AC'], [0.5, '#F7F7F7'], [1, '#B2182B']],
+    colorbar: { thickness: 10, len: 0.68, y: 0.4, title: { text: 'Row z' } },
+    customdata: rows.map((row) => runs.map((run) => {
+      const measured = views.observed[row - 1][run - 1] != null
+      const value = matrix[row - 1][run - 1]
+      const state = value == null ? 'Missing' : (measured ? 'Measured' : 'Imputed') + ' · z = ' + value.toFixed(2)
+      return names[run - 1] + ' · ' + samples[run - 1].group + '<br>' +
+        views.features[row - 1].replaceAll('~lfq~', '<br>') + '<br>' + state
+    })),
+    hovertemplate: '%{customdata}<extra></extra>'
+  }]
+  const top = tree ? 0.80 : 0.94
+  const style: Partial<Layout> = {
+    ...layout,
+    margin: { t: 10, r: 2, b: 55, l: 6 },
+    xaxis: {
+      range: [-0.5, runs.length - 0.5],
+      tickmode: 'array', tickvals: x, ticktext: labels, tickangle: 'auto', automargin: true,
+      showgrid: false, zeroline: false
+    },
+    yaxis: { domain: [0, top], range: [rows.length - 0.5, -0.5], visible: false },
+    shapes: [{
+      type: 'rect', xref: 'x domain', yref: 'y domain', x0: 0, x1: 1, y0: 0, y1: 1,
+      fillcolor: '#D3D3D3', layer: 'below', line: { width: 0 }
+    }, ...runs.map((id, i) => ({
+      type: 'rect' as const, x0: i - 0.5, x1: i + 0.5, yref: 'paper' as const, y0: top + 0.008, y1: top + 0.042,
+      fillcolor: sampleColor(samples, samples[id - 1]), line: { width: 0 }
+    }))]
+  }
+  if (tree) {
+    data.push(columnTree(runs, tree))
+    style.yaxis2 = { domain: [top + 0.05, 1], visible: false, range: [0, (tree.height.at(-1) || 1) * 1.04] }
+  }
+  return { data, style }
 }
 
 export function missingGroups(el: HTMLElement, groups: MissingGroup[], total: number) {
@@ -214,38 +267,94 @@ function missingGroup(
   return Plotly.newPlot(el, data, style, options)
 }
 
-export function volcano(el: HTMLElement, rows: Result[]) {
+export function agreement(el: HTMLElement, points: PairedPoint[], names: string[], metric: 'Log₂ FC' | 'FDR') {
+  if (!points.length) {
+    Plotly.purge(el)
+    el.textContent = 'No features have ' + metric + ' in both analyses for this contrast.'
+    return
+  }
+  el.textContent = ''
+  const data: Data[] = []
+  let low = 0
+  let high = metric === 'FDR' ? 1 : 0
+  for (const [key, group] of Object.entries(groups)) {
+    const values = points.filter((p) => p.group === key)
+    if (!values.length) continue
+    for (const { x, y } of values) {
+      low = Math.min(low, x, y)
+      high = Math.max(high, x, y)
+    }
+    data.push({
+      type: 'scattergl', mode: 'markers', name: group.label,
+      x: values.map((p) => p.x), y: values.map((p) => p.y), text: values.map((p) => p.id),
+      marker: { size: 5, color: group.color, opacity: 0.65 },
+      hovertemplate: '%{text}<br>' + names[0] + ' · %{x:.4g}<br>' + names[1] + ' · %{y:.4g}<extra></extra>'
+    })
+  }
+  const padding = (high - low || 1) * 0.035
+  const range = [low - padding, high + padding]
+  return Plotly.newPlot(el, data, {
+    ...layout, showlegend: false, margin: { l: 60, r: 12, b: 55, t: 18 },
+    xaxis: { ...axis(names[0] + ' · ' + metric), range, constrain: 'domain' },
+    yaxis: { ...axis(names[1] + ' · ' + metric), range, constrain: 'domain', scaleanchor: 'x' },
+    shapes: [{
+      type: 'line', x0: low, x1: high, y0: low, y1: high,
+      line: { color: '#354f67', width: 1.3, dash: 'dot' }
+    }]
+  }, options)
+}
+
+function plottable(r: Result): r is Result & { estimate: number; FDR: number } {
+  return Number.isFinite(r.estimate) && Number.isFinite(r.FDR)
+}
+
+const minusLog = (fdr: number) => -Math.log10(Math.max(fdr, 1e-300))
+
+function volcanoData(rows: Result[]) {
+  const plotted = rows.filter(plottable)
   const data: Data[] = ['Lower', 'Other', 'Higher'].map((name, index) => {
-    const values = rows.filter((r) => (r.significant ? (r.estimate > 0 ? 2 : 0) : 1) === index && r.FDR != null)
+    const values = plotted.filter((r) => (r.significant ? (r.estimate > 0 ? 2 : 0) : 1) === index)
     return {
       type: 'scattergl',
       name,
       mode: 'markers',
       x: values.map((r) => r.estimate),
-      y: values.map((r) => -Math.log10(Math.max(r.FDR!, 1e-300))),
+      y: values.map((r) => minusLog(r.FDR)),
       text: values.map((r) => r.peptide_Id ?? r.protein_Id),
+      customdata: values.map((r) => r.FDR),
+      hovertemplate: '%{text}<br>Log₂ FC %{x:.4g}<br>FDR %{customdata:.4g}<extra></extra>',
       marker: { color: ['#156ba8', '#a6b6c5', '#d75c35'][index], size: 5, opacity: 0.72 }
     }
   })
-  return Plotly.newPlot(
-    el,
-    data,
-    {
-      ...layout,
-      xaxis: axis('Log₂ fold change'),
-      yaxis: axis('−log₁₀ FDR'),
-      shapes: [-1, 1].map((x) => ({
-        type: 'line',
-        x0: x,
-        x1: x,
-        y0: 0,
-        y1: 1,
-        yref: 'paper',
-        line: { color: '#8897a8', dash: 'dot', width: 1 }
-      }))
-    },
-    options
-  )
+  data.push({
+    type: 'scatter', mode: 'markers', name: 'Selected', showlegend: false, hoverinfo: 'skip',
+    x: [], y: [], marker: { size: 15, symbol: 'circle-open', color: '#172b43', line: { width: 2.5 } }
+  })
+  return data
+}
+
+export async function volcano(el: HTMLElement, rows: Result[], choose: (id: string) => void) {
+  const style: Partial<Layout> = {
+    ...layout,
+    xaxis: axis('Log₂ fold change'),
+    yaxis: axis('−log₁₀ FDR'),
+    shapes: [-1, 1].map((x) => ({
+      type: 'line', x0: x, x1: x, y0: 0, y1: 1, yref: 'paper',
+      line: { color: '#8897a8', dash: 'dot', width: 1 }
+    }))
+  }
+  const graph = await Plotly.newPlot(el, volcanoData(rows), style, options)
+  graph.on('plotly_click', ({ points }) => {
+    const point = points[0]
+    if (point) choose(point.data.text![point.pointNumber])
+  })
+  return {
+    filter: (active: Result[]) => Plotly.react(el, volcanoData(active), style, options),
+    highlight: (row?: Result) => {
+      const point = row && plottable(row) ? row : undefined
+      return Plotly.restyle(el, { x: [point ? [point.estimate] : []], y: [point ? [minusLog(point.FDR)] : []] }, 3)
+    }
+  }
 }
 
 function curves(lines: Curve[], samples: Sample[], names: string[]): Data[] {
@@ -327,30 +436,13 @@ export function diagnostic(
     style.xaxis = axis('Mean intensity')
     style.yaxis = axis('Standard deviation')
   } else if (plot === 'Heatmap') {
-    const z = impute ? views.imputed : views.observed
-    data = [
-      {
-        type: 'heatmap',
-        x: names,
-        y: views.features,
-        z,
-        zmin: -2,
-        zmax: 2,
-        colorscale: [
-          [0, '#2667a2'],
-          [0.5, '#faf8f0'],
-          [1, '#c4542f']
-        ],
-        colorbar: { thickness: 10, len: 0.8, title: { text: 'z' } },
-        customdata: views.observed.map((row) =>
-          row.map((v) => (v == null ? (impute ? 'Imputed' : 'Missing') : 'Measured'))
-        ),
-        hovertemplate: '%{x} · %{customdata}<br>%{y}<br>z = %{z:.2f}<extra></extra>'
-      }
-    ]
-    style.plot_bgcolor = '#aab4bf'
-    style.yaxis = { showticklabels: false, autorange: 'reversed', type: 'category', showgrid: false }
-    style.margin.l = 8
+    if (!views.features.length) {
+      Plotly.purge(el)
+      el.textContent = 'No features have two or more measurements with different intensities.'
+      return
+    }
+    const heatmap = abundanceHeatmap(views, samples, names, impute)
+    return Plotly.newPlot(el, heatmap.data, heatmap.style, options)
   } else {
     const pca = impute ? views.filledPca : views.pca
     if (!pca) {
