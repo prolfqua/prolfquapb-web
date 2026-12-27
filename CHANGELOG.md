@@ -1,3 +1,7 @@
+# prolfquapb-web 0.1.1
+
+- Open workspaces keep drawing charts and loading results after a server update replaces the previous build's files. The browser downloads the chart and table code when the app opens.
+
 # prolfquapb-web 0.1.0
 
 - The shared tests now check 20 method names, completed differential expression analyses, saved results, comparisons and downloads on both R and Julia.

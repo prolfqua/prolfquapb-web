@@ -18,6 +18,8 @@ npm run test:ui
 
 The build type-checks the app, test suites and scripts and writes static files to `dist/`. The [standalone tests](tests/ui/) serve that build with Vite preview, intercept the API and check the controls and version handling in Chromium and WebKit. [CI](.github/workflows/ci.yml) runs these checks and saves the versioned npm archive. It needs no analysis runtime or benchmark data.
 
+The browser downloads the plotting, Parquet and table code with the app. An open tab can still draw plots after a new release removes the old assets. The standalone browser tests simulate this by returning HTTP 404 for all asset requests after the benchmark picker appears.
+
 ## Connect to a backend
 
 Keep `prolfquapb-web`, [prolfquapb](https://github.com/prolfqua/prolfquapb) (R server and staged examples) and [prolfqua-jl](https://github.com/prolfqua/prolfqua-jl) (Julia server) as sibling checkouts. Build the UI once. Follow the [R setup](https://github.com/prolfqua/prolfquapb#browser) for dependencies and staging. Only run `Rscript --vanilla examples.R` in `prolfquapb/web` for initial preparation. It replaces the staged examples. Both servers read those inputs and keep separate private workspace trees.

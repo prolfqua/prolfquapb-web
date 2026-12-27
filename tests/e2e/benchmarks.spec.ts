@@ -129,6 +129,28 @@ test('CPTAC study 6 previews VSN and low-CV robust scaling', async ({ app, page,
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
 })
 
+test('Q Exactive renders six VSN curves before and after switching plots', async ({ app, page, press }) => {
+  await page.goto(app.url)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await press(button('Q Exactive'))
+  await press(button('Normalization'))
+  await page.getByText(/43,816 peptides after filtering/).waitFor()
+  const plots = page.locator('.diagnostic-plot')
+  const checkDensities = async () => {
+    await expect(plots).toHaveCount(2)
+    for (const plot of await plots.all()) {
+      const lines = plot.locator('.scatterlayer .js-line')
+      await expect(lines).toHaveCount(6)
+      for (const line of await lines.all()) await expect(line).toBeVisible()
+    }
+  }
+  await checkDensities()
+  await press(button('Heatmap'))
+  await plots.locator('.heatmaplayer image').first().waitFor()
+  await press(button('Densities'))
+  await checkDensities()
+})
+
 test('normalization keeps run numbers and respects the available DEA methods', async ({ app, page, press }) => {
   await page.goto(app.url)
   const upload = page.getByRole('button', { name: 'Choose ZIP file' })

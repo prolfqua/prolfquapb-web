@@ -34,3 +34,41 @@ test('an incompatible server cannot open a workspace', async ({ page }) => {
   await expect(page.getByRole('status')).toContainText('requires prolfquapb API version 1')
   await expect(page.getByRole('searchbox')).toHaveCount(0)
 })
+
+test('an open tab can still draw both density plots after the server replaces its assets', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const example = {
+    id: 'example', label: 'Test benchmark', levels: { peptide: 3 }, runs: 2,
+    software: 'Test', source: 'https://example.org', studio: false
+  }
+  const ws = { ...example, id: 'a'.repeat(48), jobs: [] }
+  const samples = ['A', 'B'].map((group) => ({ file: group, name: group, group, subject: '', CONTROL: '' }))
+  const qc = {
+    level: 'peptide', features: 3, complete: 3, unmeasured: 0,
+    counts: samples.map(() => ({ peptide: 3 })), missing: [0, 0],
+    heatmap: { rows: [], runs: [1, 2], labels: [], tree: null }
+  }
+  const curves = [1, 2].map((peak) => ({ x: [1, 2, 3], y: [0, peak, 0] }))
+  const preview = { features: 3, before: curves, after: curves, views: { pca: null }, check: null }
+  await page.route('**/api/capabilities', (route) => route.fulfill({ json: caps }))
+  await page.route('**/api/examples', (route) => route.fulfill({ json: [example] }))
+  await page.route('**/api/workspaces?example=example', (route) => route.fulfill({ json: ws }))
+  await page.route('**/annotation{,/original}', (route) => route.fulfill({ json: samples }))
+  await page.route('**/plots/qc', (route) => route.fulfill({ json: qc }))
+  await page.route('**/plots/normalization', (route) => route.fulfill({ json: { state: 'done', preview } }))
+  await page.goto('/prolfqua')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await expect(button(example.label)).toBeVisible()
+  // A redeployment removes the previous build's hashed JavaScript and CSS files.
+  await page.route('**/assets/*', (route) => route.fulfill({ status: 404 }))
+  await button(example.label).click()
+  await button('Normalization').click()
+  await expect(button('Densities')).toBeVisible()
+  for (const panel of [0, 1]) {
+    const lines = page.locator('.diagnostic-plot').nth(panel).locator('.scatterlayer .js-line')
+    await expect(lines).toHaveCount(samples.length)
+    await expect(lines.first()).toBeVisible()
+  }
+  expect(errors).toEqual([])
+})
