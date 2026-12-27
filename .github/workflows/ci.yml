@@ -60,9 +60,14 @@ jobs:
           done
           docker run -d --name web --network backend --read-only --cap-drop ALL \
             -p 127.0.0.1:8780:8000 portal-ui:ci
-          trap 'docker logs web' EXIT
+          trap 'for c in web prolfquapb-r prolfquapb-julia; do docker logs "$c"; done' EXIT
+          until test "$(docker inspect -f '{{.State.Health.Status}}' web)" = healthy; do
+            test "$(docker inspect -f '{{.State.Running}}' web)" = true
+            test "$SECONDS" -lt 30
+            sleep 1
+          done
           base=http://127.0.0.1:8780/prolfqua
-          curl -fsS --retry 5 --retry-connrefused "$base" | cmp - dist/index.html
+          curl -fsS "$base" | cmp - dist/index.html
           curl -fsS "$base/julia" | cmp - dist/index.html
           for asset in dist/assets/*; do
             curl -fsS "$base/${asset#dist/}" | cmp - "$asset"
