@@ -24,3 +24,82 @@ jobs:
           name: prolfquapb-web
           path: prolfquapb-web-*.tgz
           if-no-files-found: error
+
+  image:
+    needs: client
+    name: Test portal image on ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: prolfquapb-web
+      - name: Build from the browser-tested client
+        run: |
+          tar -xzf prolfquapb-web-*.tgz --strip-components=1 package/dist
+          docker build -t portal-ui:ci \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - name: Test the two routes on a private network
+        run: |
+          docker network create backend
+          for name in r julia; do
+            docker run -d --network backend --name "prolfquapb-$name" portal-ui:ci \
+              sh -ec 'printf ":8000 {\n respond /prolfqua/api/capabilities %s\n respond 404\n}\n" "$(hostname)" > /tmp/Caddyfile
+                exec caddy run --config /tmp/Caddyfile'
+          done
+          docker run -d --name web --network backend --read-only --cap-drop ALL \
+            -p 127.0.0.1:8780:8000 portal-ui:ci
+          trap 'docker logs web' EXIT
+          base=http://127.0.0.1:8780/prolfqua
+          curl -fsS --retry 5 --retry-connrefused "$base" | cmp - dist/index.html
+          curl -fsS "$base/julia" | cmp - dist/index.html
+          for asset in dist/assets/*; do
+            curl -fsS "$base/${asset#dist/}" | cmp - "$asset"
+          done
+          for name in r julia; do
+            path=$base
+            if [[ $name == julia ]]; then path=$base/julia; fi
+            test "$(curl -fsS "$path/api/capabilities")" = "$(docker inspect -f '{{.Config.Hostname}}' "prolfquapb-$name")"
+          done
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the tested architecture
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:sha-$GITHUB_SHA-${{ matrix.arch }}"
+          docker tag portal-ui:ci "$image"
+          docker push "$image"
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the two tested images under one digest
+        run: |
+          ref="ghcr.io/${GITHUB_REPOSITORY,,}:sha-$GITHUB_SHA"
+          docker buildx imagetools create -t "$ref" "$ref-arm64" "$ref-amd64"
+          docker buildx imagetools inspect "$ref" | tee -a "$GITHUB_STEP_SUMMARY"

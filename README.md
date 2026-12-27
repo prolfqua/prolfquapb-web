@@ -1,6 +1,6 @@
 # prolfquapb-web
 
-The TypeScript client for prolfquapb runs in the browser. R and Julia serve the same [Lit app](src/app.ts) at `/prolfqua`. All [API calls](src/api.ts) use the page's origin and the prefix `/prolfqua/api`. Choose the server by URL. Workspace links belong to the server that created them and give their holder edit access.
+The TypeScript client for prolfquapb runs in the browser. R and Julia serve the same [Lit app](src/app.ts) at `/prolfqua`. All [API calls](src/api.ts) use the page's origin and append `/api` to the app path. Choose the server by URL. Workspace links belong to the server that created them and give their holder edit access.
 
 The client and tests originated in [prolfqua/prolfquapb at 0678697](https://github.com/prolfqua/prolfquapb/tree/067869769c485bf79918a473b97905f5cbe02d6f/web). The source is public. The package is marked private to prevent publication to the npm registry.
 
@@ -27,6 +27,12 @@ The browser downloads the plotting, Parquet and table code with the app. An open
 **Results** links the volcano and the table for the selected contrast. Select a point to locate its row, select a row to highlight its point, or filter the table to restrict the plotted features.
 
 **Compare → Scatterplots** matches feature IDs within one contrast. The fold-change and FDR panels each use the features with finite values in both analyses for that metric. The dotted line marks equality. Colors indicate which analysis has FDR below 0.1. When you compare more than two analyses, choose the X and Y analyses for the plots. Coverage and the two tables still include every selected analysis.
+
+## Serve both backends on one portal
+
+The [portal image](Dockerfile) serves the tested client at `/prolfqua` and `/prolfqua/julia`. The [router](Caddyfile) forwards the corresponding API calls to `prolfquapb-r:8000` and `prolfquapb-julia:8000` on a private network. Only the web container joins the portal network. Both backends keep their standalone endpoints and separate workspace stores.
+
+GitHub Actions builds and tests the web image on ARM64 and AMD64 after the browser tests. On main it publishes `ghcr.io/prolfqua/prolfquapb-web:sha-<full commit>`. Pin the combined digest in the application deployment alongside the R and Julia digests.
 
 ## Connect to a backend
 

@@ -1,6 +1,7 @@
 import type { Result } from './types.ts'
 
-export const base = '/prolfqua'
+// Both portal entry points share assets. API calls and workspace links follow the page.
+export const base = globalThis.location?.pathname.replace(/\/$/, '') ?? '/prolfqua'
 export const api = base + '/api'
 export const workspaces = api + '/workspaces'
 

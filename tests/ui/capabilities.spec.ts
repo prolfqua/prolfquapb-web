@@ -116,3 +116,39 @@ test('comparison plots use a distinct pair of analyses and one contrast at a tim
   await expect(charts.last().locator('.xtitle')).toHaveText('two · FDR')
   expect(errors).toEqual([])
 })
+
+test('the Julia page keeps API requests and workspace links under its portal path', async ({ page }) => {
+  const base = '/prolfqua/julia'
+  const id = 'c'.repeat(48)
+  const example = {
+    id: 'example', label: 'Julia example', levels: { peptide: 3 }, runs: 2,
+    software: 'Test', source: 'https://example.org', studio: false
+  }
+  const ws = { ...example, id, jobs: [] }
+  const samples = ['A', 'B'].map((group) => ({ file: group, name: group, group, subject: '', CONTROL: '' }))
+  const qc = {
+    level: 'peptide', features: 3, complete: 3, unmeasured: 0,
+    counts: samples.map(() => ({ peptide: 3 })), missing: [0, 0],
+    heatmap: { rows: [], runs: [1, 2], labels: [], tree: null }
+  }
+  const requests: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.includes('/api/')) requests.push(path)
+  })
+  await page.route('**/api/capabilities', (route) => route.fulfill({ json: { ...caps, backend: 'julia' } }))
+  await page.route('**/api/examples', (route) => route.fulfill({ json: [example] }))
+  await page.route('**/api/workspaces?example=example', (route) => route.fulfill({ json: ws }))
+  await page.route('**/api/workspaces/' + id, (route) => route.fulfill({ json: ws }))
+  await page.route('**/annotation{,/original}', (route) => route.fulfill({ json: samples }))
+  await page.route('**/plots/qc', (route) => route.fulfill({ json: qc }))
+  await page.goto(base)
+  await page.getByRole('button', { name: example.label, exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Sample annotation' })).toBeVisible()
+  expect(new URL(page.url()).pathname).toBe(base)
+  expect(new URL(page.url()).hash).toBe('#' + id)
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'New workspace' })).toHaveAttribute('href', base)
+  expect(requests).toContain(base + '/api/workspaces/' + id)
+  expect(requests.every((path) => path.startsWith(base + '/api/'))).toBe(true)
+})

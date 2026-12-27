@@ -1,3 +1,7 @@
+# prolfquapb-web 0.1.3
+
+- Serve the same interface at `/prolfqua` for R and `/prolfqua/julia` for Julia. Each page keeps its analyses, downloads and workspace links on its own backend.
+
 # prolfquapb-web 0.1.2
 
 - Compare log₂ fold changes and FDRs side by side for matched proteins or peptides in one contrast. Choose a pair when comparing three or more analyses.
