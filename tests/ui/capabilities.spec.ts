@@ -152,3 +152,29 @@ test('the Julia page keeps API requests and workspace links under its portal pat
   expect(requests).toContain(base + '/api/workspaces/' + id)
   expect(requests.every((path) => path.startsWith(base + '/api/'))).toBe(true)
 })
+
+test('the Julia client loads every asset from its own server', async ({ page }) => {
+  const base = '/prolfqua/julia'
+  const otherAssets: string[] = []
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname
+    if (path.includes('/assets/') && !path.startsWith(base + '/assets/')) otherAssets.push(path)
+  })
+  // Reproduce the Julia server's portal index and the portal's prefix rewrite.
+  await page.route(base, async (route) => {
+    const html = await (await page.request.get('/prolfqua')).text()
+    await route.fulfill({ contentType: 'text/html', body: html.replaceAll('/prolfqua/assets/', base + '/assets/') })
+  })
+  await page.route(base + '/assets/*', async (route) => {
+    const asset = await page.request.get(route.request().url().replace(base + '/assets/', '/prolfqua/assets/'))
+    await route.fulfill({ response: asset })
+  })
+  await page.route('**/api/capabilities', (route) => route.fulfill({ json: { ...caps, backend: 'julia' } }))
+  await page.goto(base)
+  await expect(page.getByRole('searchbox')).toBeVisible()
+  const logos = page.locator('apb-attribution img')
+  await expect(logos).toHaveCount(4)
+  await expect.poll(() => logos.evaluateAll((els) =>
+    els.every((el) => el instanceof HTMLImageElement && el.naturalWidth > 0))).toBe(true)
+  expect(otherAssets).toEqual([])
+})

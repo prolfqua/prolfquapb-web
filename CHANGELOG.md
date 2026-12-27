@@ -1,3 +1,7 @@
+# prolfquapb-web 0.1.4
+
+- Julia loads the institution logos from its own container, so the page works independently of the R service.
+
 # prolfquapb-web 0.1.3
 
 - The client ships as a tested npm archive bundled into the R and Julia applications. Deploying the interface requires only those two containers.
