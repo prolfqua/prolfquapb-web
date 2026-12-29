@@ -66,7 +66,7 @@ The last command runs [all eight projects](playwright.config.ts). Combine `chrom
 | Capability | R | Julia |
 | --- | --- | --- |
 | Annotation | CSV, TSV, XLSX | CSV, TSV, XLSX |
-| Normalization | VSN, robust scaling, low-CV robust scaling, log2 | Same four methods |
+| Normalization | VSN (default), robust scaling, low-CV robust scaling, log₂ only, TIC, median scaling, PQN, RLR, RlrMA and LoessF | Same ten choices |
 | ZIP upload, differential expression, APB export | Available | Available |
 | Analysis methods | 20 | Same 20 names with backend-specific options |
 

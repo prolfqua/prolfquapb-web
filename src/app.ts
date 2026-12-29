@@ -37,7 +37,13 @@ const normalLabels: Record<Normalization, string> = {
   vsn: 'VSN',
   robscale: 'Robust scaling',
   robscale_lowcv: 'Robust scaling · low CV',
-  log2: 'Log₂ only'
+  log2: 'Log₂ only',
+  tic: 'TIC · Total ion current',
+  median: 'Median scaling',
+  pqn: 'PQN · Probabilistic quotient',
+  rlr: 'RLR · Robust linear regression',
+  rlrma: 'RlrMA · Robust regression of differences',
+  loessf: 'LoessF · Fast cyclic loess'
 }
 const plotNames = ['Missingness', 'Missingness by group', 'By run', 'Intensity', 'Correlation', 'PCA']
 const logo = svg`<svg width="35" height="34" viewBox="0 0 35 34" aria-hidden="true">

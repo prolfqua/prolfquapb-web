@@ -110,7 +110,9 @@ export interface Comparison {
   conflicts: Record<string, unknown>[]
 }
 
-export const normalizations = ['vsn', 'robscale', 'robscale_lowcv', 'log2'] as const
+export const normalizations = [
+  'vsn', 'robscale', 'robscale_lowcv', 'log2', 'tic', 'median', 'pqn', 'rlr', 'rlrma', 'loessf'
+] as const
 export type Normalization = (typeof normalizations)[number]
 export interface Capabilities {
   apiVersion: number

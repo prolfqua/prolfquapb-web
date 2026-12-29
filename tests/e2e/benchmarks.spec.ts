@@ -129,6 +129,34 @@ test('CPTAC study 6 previews VSN and low-CV robust scaling', async ({ app, page,
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
 })
 
+test('CPTAC previews all six additional normalizations and saves the selected method', async ({ app, page, press }) => {
+  await page.goto(app.url)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await press(button('CPTAC study 6'))
+  await press(button('Normalization'))
+  const method = page.getByRole('combobox', { name: 'Normalization', exact: true })
+  const selected = page.locator('.checks .highlight th')
+  await expect(selected).toHaveText('VSN', { timeout: 90_000 })
+  for (const key of ['tic', 'median', 'pqn', 'rlr', 'rlrma', 'loessf']) {
+    await method.selectOption(key)
+    const label = (await method.locator('option:checked').innerText()).trim()
+    assert.ok(label)
+    await expect(selected).toHaveText(label, { timeout: 90_000 })
+    await expect(page.locator('.diagnostic-plot').last().locator('.scatterlayer .js-line')).toHaveCount(6)
+  }
+  await method.selectOption('pqn')
+  await expect(selected).toContainText('PQN')
+  await press(page.getByRole('navigation').getByRole('button', { name: 'Differential expression' }))
+  await expect(page.locator('.chosen')).toContainText('PQN')
+  await press(button('Run analysis'))
+  await button('analysis_1 · done').waitFor()
+  await page.reload()
+  await press(button('Differential expression'))
+  await press(page.getByRole('button', { name: /^Results/ }))
+  await press(button('analysis_1 · done'))
+  await expect(page.getByText('protein · pqn · lm_impute', { exact: true })).toBeVisible()
+})
+
 test('Q Exactive renders six VSN curves before and after switching plots', async ({ app, page, press }) => {
   await page.goto(app.url)
   const button = (name: string) => page.getByRole('button', { name, exact: true })

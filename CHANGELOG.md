@@ -1,3 +1,7 @@
+# prolfquapb-web 0.1.5
+
+- Preview TIC, median scaling, PQN, RLR, RlrMA and LoessF in both apps and carry the selected method into differential expression.
+
 # prolfquapb-web 0.1.4
 
 - Julia loads the institution logos from its own container, so the page works independently of the R service.
