@@ -63,6 +63,8 @@ The last command runs [all eight projects](playwright.config.ts). Combine `chrom
 
 [Types](src/types.ts) define the payloads. The client loads `GET /capabilities`, `GET /examples` and `GET /methods` under the API prefix. An incompatible `apiVersion` stops startup. The client uses the feature flags and advertised methods to populate the controls. The backend identifier and package version are informational.
 
+The server supplies the ordered `normalizations` array of method IDs. Its first entry is the default. The client displays the corresponding `normalizationLabels` entry when available and otherwise shows the ID. Previews and analyses send the original ID. Adding a method to the backend catalogue requires no client change.
+
 | Capability | R | Julia |
 | --- | --- | --- |
 | Annotation | CSV, TSV, XLSX | CSV, TSV, XLSX |

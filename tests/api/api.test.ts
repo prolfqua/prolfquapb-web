@@ -4,14 +4,15 @@ import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { app } from './server.ts'
 import { exampleRoot } from '../server.ts'
-import { normalizations } from '../../src/types.ts'
 import type { Job, Workspace, Sample, QC, MissingGroup } from '../../src/types.ts'
 
 test('server reports the shared API version and its supported operations', () => {
   const { caps } = app()
   assert.equal(caps.apiVersion, 1)
   assert.match(caps.version, /^\d+\.\d+\.\d+/)
-  assert.deepEqual(caps.normalizations, normalizations)
+  assert.equal(caps.normalizations[0], 'vsn')
+  assert.equal(new Set(caps.normalizations).size, caps.normalizations.length)
+  for (const name of caps.normalizations) assert.ok(caps.normalizationLabels?.[name]?.trim())
   assert.deepEqual(caps.annotationFormats, ['tsv', 'csv', 'xlsx'])
   assert.deepEqual(caps.features, {
     annotation: true, normalization: true, upload: true, dea: true, export: true

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import type { Capabilities } from '../../src/types.ts'
 
 const caps: Capabilities = {
@@ -35,9 +35,7 @@ test('an incompatible server cannot open a workspace', async ({ page }) => {
   await expect(page.getByRole('searchbox')).toHaveCount(0)
 })
 
-test('an open tab can still draw both density plots after the server replaces its assets', async ({ page }) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
+async function openPicker(page: Page, capabilities: Capabilities) {
   const example = {
     id: 'example', label: 'Test benchmark', levels: { peptide: 3 }, runs: 2,
     software: 'Test', source: 'https://example.org', studio: false
@@ -51,7 +49,7 @@ test('an open tab can still draw both density plots after the server replaces it
   }
   const curves = [1, 2].map((peak) => ({ x: [1, 2, 3], y: [0, peak, 0] }))
   const preview = { features: 3, before: curves, after: curves, views: { pca: null }, check: null }
-  await page.route('**/api/capabilities', (route) => route.fulfill({ json: caps }))
+  await page.route('**/api/capabilities', (route) => route.fulfill({ json: capabilities }))
   await page.route('**/api/examples', (route) => route.fulfill({ json: [example] }))
   await page.route('**/api/workspaces?example=example', (route) => route.fulfill({ json: ws }))
   await page.route('**/annotation{,/original}', (route) => route.fulfill({ json: samples }))
@@ -60,6 +58,35 @@ test('an open tab can still draw both density plots after the server replaces it
   await page.goto('/prolfqua')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await expect(button(example.label)).toBeVisible()
+  return { button, example, samples }
+}
+
+test('a server can add and order normalization methods without a client release', async ({ page }) => {
+  const options = {
+    ...caps,
+    normalizations: ['custom_A', 'custom_B'],
+    normalizationLabels: { custom_A: 'Lab correction' }
+  }
+  const { button, example } = await openPicker(page, options)
+  const submissions: string[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/plots/normalization')) submissions.push(request.postDataJSON().normalization)
+  })
+  await button(example.label).click()
+  await button('Normalization').click()
+  const select = page.getByRole('combobox', { name: 'Normalization', exact: true })
+  await expect(select.locator('option')).toHaveText(['Lab correction', 'custom_B'])
+  await expect(select).toHaveValue('custom_A')
+  await expect(page.getByText('After · Lab correction')).toBeVisible()
+  await select.selectOption('custom_B')
+  await expect(page.getByText('After · custom_B')).toBeVisible()
+  expect(submissions).toEqual(options.normalizations)
+})
+
+test('an open tab can still draw both density plots after the server replaces its assets', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const { button, example, samples } = await openPicker(page, caps)
   // A redeployment removes the previous build's hashed JavaScript and CSS files.
   await page.route('**/assets/*', (route) => route.fulfill({ status: 404 }))
   await button(example.label).click()

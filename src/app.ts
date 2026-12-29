@@ -6,7 +6,6 @@ import { sampleLabel, sampleColor } from './labels.ts'
 import { groups as significanceGroups, pairedResults } from './comparison.ts'
 import { api, base, get, prepareExample, readTable, uploadAPB, workspaces } from './api.ts'
 import { contrasts, designTable, editableRows, groups, importTable, term } from './design.ts'
-import { normalizations, type Normalization, type Preview, type PreviewJob } from './types.ts'
 import type {
   Capabilities,
   Comparison,
@@ -15,6 +14,8 @@ import type {
   Job,
   Method,
   MissingGroup,
+  Preview,
+  PreviewJob,
   QC,
   Result,
   Sample,
@@ -33,18 +34,6 @@ const links = ['Overview', 'Normalization', 'Differential expression']
 const analyses = ['New analysis', 'Results', 'Compare']
 const sections = { plots: 'Scatterplots', conflicts: 'Conflict flags', aligned: 'Aligned results' }
 const diagnostics = ['Densities', 'Heatmap', 'PCA', 'Variability', 'Mean vs SD']
-const normalLabels: Record<Normalization, string> = {
-  vsn: 'VSN',
-  robscale: 'Robust scaling',
-  robscale_lowcv: 'Robust scaling · low CV',
-  log2: 'Log₂ only',
-  tic: 'TIC · Total ion current',
-  median: 'Median scaling',
-  pqn: 'PQN · Probabilistic quotient',
-  rlr: 'RLR · Robust linear regression',
-  rlrma: 'RlrMA · Robust regression of differences',
-  loessf: 'LoessF · Fast cyclic loess'
-}
 const plotNames = ['Missingness', 'Missingness by group', 'By run', 'Intensity', 'Correlation', 'PCA']
 const logo = svg`<svg width="35" height="34" viewBox="0 0 35 34" aria-hidden="true">
   <g stroke="currentColor" stroke-width="3" stroke-linecap="round">
@@ -72,7 +61,7 @@ class ProlfquaApp extends LitElement {
   private settings: Settings = {
     level: 'protein',
     values: 'peptide',
-    normalization: 'vsn',
+    normalization: '',
     method: { name: '' }
   }
   private busy = ''
@@ -84,7 +73,7 @@ class ProlfquaApp extends LitElement {
   private chart = plotNames[0]
   private diagnostic = diagnostics[0]
   private impute = false
-  private previews = new Map<Normalization, Preview>()
+  private previews = new Map<string, Preview>()
   private preparing = ''
   private previewFailure?: { message: string; calibration: boolean; pending?: string }
   private generation = 0
@@ -121,6 +110,11 @@ class ProlfquaApp extends LitElement {
     return this.methods.find((m) => m.name === this.settings.method.name)?.needs === 'nested'
   }
 
+  private normalizationLabel(key: string) {
+    const label = this.capabilities!.normalizationLabels?.[key]
+    return typeof label === 'string' ? label : key
+  }
+
   private defaultMethod(nested: boolean) {
     const models = this.methods.filter((m) => (m.needs === 'nested') === nested)
     const preferred = nested ? 'ropeca_nested' : 'lm_impute'
@@ -139,10 +133,11 @@ class ProlfquaApp extends LitElement {
       ])
       if (caps.apiVersion !== 1) throw Error('This interface requires prolfquapb API version 1.')
       if (caps.features.normalization) {
-        if (!caps.normalizations.length || caps.normalizations.some((key) => !normalizations.includes(key))) {
+        const names = caps.normalizations
+        if (!Array.isArray(names) || !names.length || names.some((key) => typeof key !== 'string' || !key.trim())) {
           throw Error('The server returned an incompatible list of normalization methods.')
         }
-        this.settings.normalization = caps.normalizations[0]
+        this.settings.normalization = names[0]
       }
       this.examples = examples
       this.methods = methods
@@ -874,7 +869,7 @@ class ProlfquaApp extends LitElement {
       /></label>
       ${this.inputSelector()}
       <div class="line chosen">
-        <span>Normalization <strong>${normalLabels[s.normalization]}</strong></span>
+        <span>Normalization <strong>${this.normalizationLabel(s.normalization)}</strong></span>
         <button @click=${() => this.navigate('Normalization')}>Change</button>
       </div>
       <label
@@ -1115,7 +1110,7 @@ class ProlfquaApp extends LitElement {
     const version = this.generation
     const path = this.path + '/plots/normalization'
     const action = calibration ? 'null-split check' : 'normalization'
-    this.preparing = calibration ? 'Testing within-group splits…' : 'Preparing ' + normalLabels[normalization] + '…'
+    this.preparing = calibration ? 'Testing within-group splits…' : 'Preparing ' + this.normalizationLabel(normalization) + '…'
     this.requestUpdate()
     try {
       const poll = (id: string) => get<PreviewJob>('Read ' + action, path + '/' + id)
@@ -1176,8 +1171,8 @@ class ProlfquaApp extends LitElement {
       plot === 'Variability'
         ? ['Raw CV', 'Log₂ SD', 'Normalized SD']
         : ['Densities', 'Mean vs SD'].includes(plot)
-          ? ['Before · log₂', 'After · ' + normalLabels[this.settings.normalization]]
-          : [heatmap ? input + ' abundance · ' + normalLabels[this.settings.normalization] : plot]
+          ? ['Before · log₂', 'After · ' + this.normalizationLabel(this.settings.normalization)]
+          : [heatmap ? input + ' abundance · ' + this.normalizationLabel(this.settings.normalization) : plot]
     const pca = this.impute ? views.filledPca : views.pca
     return html`<section class="panel">
       <div class="toolbar plots">
@@ -1335,7 +1330,7 @@ class ProlfquaApp extends LitElement {
               const c = item.check
               const n = c?.null
               return html`<tr class=${this.settings.normalization === key ? 'highlight' : ''}>
-                <th>${normalLabels[key]}</th>
+                <th>${this.normalizationLabel(key)}</th>
                 <td data-label="Features used">${c ? format(c.used) + ' / ' + format(c.sampled) : '—'}</td>
                 <td data-label="Group variance explained">${c && c.eta != null ? percent(c.eta) : '—'}</td>
                 <td data-label="Splits">${n?.splits ?? '—'}</td>
@@ -1376,7 +1371,7 @@ class ProlfquaApp extends LitElement {
               aria-label="Normalization"
               ?disabled=${!!this.preparing}
               @change=${(e: Event) => {
-                s.normalization = value(e) as Normalization
+                s.normalization = value(e)
                 this.requestUpdate()
                 void this.prepare()
               }}
@@ -1384,7 +1379,7 @@ class ProlfquaApp extends LitElement {
               ${this.capabilities!.normalizations.map(
                 (key) =>
                   html`<option value=${key} .selected=${key === s.normalization}>
-                    ${normalLabels[key]}${key.startsWith('robscale') ? ' · ' + key : ''}
+                    ${this.normalizationLabel(key)}
                   </option>`
               )}
             </select></label

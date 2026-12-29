@@ -13,7 +13,7 @@ export interface Contrast {
 export interface Settings {
   level: 'protein' | 'peptide'
   values: 'protein' | 'peptide'
-  normalization: Normalization
+  normalization: string
   method: { name: string; [parameter: string]: unknown }
 }
 export interface RequestData {
@@ -110,15 +110,12 @@ export interface Comparison {
   conflicts: Record<string, unknown>[]
 }
 
-export const normalizations = [
-  'vsn', 'robscale', 'robscale_lowcv', 'log2', 'tic', 'median', 'pqn', 'rlr', 'rlrma', 'loessf'
-] as const
-export type Normalization = (typeof normalizations)[number]
 export interface Capabilities {
   apiVersion: number
   backend: string
   version: string
-  normalizations: Normalization[]
+  normalizations: string[]
+  normalizationLabels?: Record<string, string>
   annotationFormats: string[]
   features: {
     annotation: boolean
