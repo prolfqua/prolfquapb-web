@@ -65,12 +65,16 @@ The last command runs [all eight projects](playwright.config.ts). Combine `chrom
 
 The server supplies the ordered `normalizations` array of method IDs. Its first entry is the default. The client displays the corresponding `normalizationLabels` entry when available and otherwise shows the ID. Previews and analyses send the original ID. Adding a method to the backend catalogue requires no client change.
 
+`GET /methods` returns model IDs (`name`), labels, descriptions, provider packages, input and log-scale requirements, and a JSON Schema for each model. Workspace responses supply ordered `inputModes`. Each entry gives an `id`, `label`, `level`, `values`, ordered `methods` and a `defaultMethod`. The first mode opens by default. Changing modes keeps the selected method and settings whenever it remains compatible.
+
+The client submits `level`, `values`, `normalization` and `method` as before. Blank settings use model defaults. Selecting null sends an explicit JSON null. Saved results stay available if the receiving server cannot rerun that model or its settings.
+
 | Capability | R | Julia |
 | --- | --- | --- |
 | Annotation | CSV, TSV, XLSX | CSV, TSV, XLSX |
 | Normalization | VSN (default), robust scaling, low-CV robust scaling, log₂ only, TIC, median scaling, PQN, RLR, RlrMA and LoessF | Same ten choices |
 | ZIP upload, differential expression, APB export | Available | Available |
-| Analysis methods | 20 | Same 20 names with backend-specific options |
+| Analysis methods | Loaded compatible R models | Loaded compatible Julia models |
 
 Both analysis backends read APB Parquet. For an existing APB MuData file, run `apb2 reformat scored.h5mu result.parquet` before staging the result. The optional APB Studio adapter in the R server runs this command on first use.
 

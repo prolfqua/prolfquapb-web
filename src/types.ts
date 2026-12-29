@@ -11,8 +11,8 @@ export interface Contrast {
   expression: string
 }
 export interface Settings {
-  level: 'protein' | 'peptide'
-  values: 'protein' | 'peptide'
+  level: string
+  values: string
   normalization: string
   method: { name: string; [parameter: string]: unknown }
 }
@@ -24,10 +24,15 @@ export interface RequestData {
 export interface Property {
   type: string | string[]
   enum?: string[]
+  minLength?: number
   default?: string | boolean | number
 }
 export interface Method {
   name: string
+  label: string
+  description: string
+  package: string
+  needs_log: boolean
   needs: string
   schema: { properties: Record<string, Property> }
 }
@@ -58,7 +63,16 @@ export interface Job {
   rows?: number
   hits?: number
 }
+export interface InputMode {
+  id: string
+  label: string
+  level: string
+  values: string
+  methods: string[]
+  defaultMethod: string
+}
 export interface Workspace extends Info {
+  inputModes: InputMode[]
   id: string
   jobs: Job[]
 }

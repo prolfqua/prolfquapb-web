@@ -99,6 +99,8 @@ table.samples { border-collapse:collapse; font-size:14px; width:100%; text-align
 .contrast input { min-width:0; font:14px ui-monospace,monospace }
 .config label { font-size:14px; font-weight:550; display:block; margin:15px 0 }
 .config input,.config select { display:block; width:100%; font-weight:400; margin-top:5px }
+.config .null-parameter { font-weight:400; margin-top:-8px }
+.config .null-parameter input { display:inline; width:auto; margin:0 5px 0 0 }
 .config .primary { width:100% }
 .builder { margin:14px 0; font-size:14px }
 .builder .line { margin-top:10px }

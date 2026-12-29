@@ -1,3 +1,7 @@
+# prolfquapb-web 0.1.7
+
+- Report inputs, model choices, defaults and settings now come from the server. Saved results stay readable when their model is unavailable.
+
 # prolfquapb-web 0.1.6
 
 - The server supplies normalization choices, their order and labels. New method IDs work without rebuilding the client.

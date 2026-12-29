@@ -1,6 +1,7 @@
 import { LitElement, html, nothing, svg } from 'lit'
 import { live } from 'lit/directives/live.js'
 import './app.css'
+import { modelSettings, validSettings } from './model-settings.ts'
 import './attribution.ts'
 import { sampleLabel, sampleColor } from './labels.ts'
 import { groups as significanceGroups, pairedResults } from './comparison.ts'
@@ -12,6 +13,7 @@ import type {
   Contrast,
   Example,
   Job,
+  InputMode,
   Method,
   MissingGroup,
   Preview,
@@ -50,7 +52,8 @@ class ProlfquaApp extends LitElement {
   private capabilities?: Capabilities
   private examples: Example[] = []
   private search = ''
-  private methods: Method[] = []
+  private methods = new Map<string, Method>()
+  private modeId = ''
   private ws?: Workspace
   private original: Sample[] = []
   private samples: Sample[] = []
@@ -59,8 +62,8 @@ class ProlfquaApp extends LitElement {
   private custom?: Contrast[]
   private name = 'analysis_1'
   private settings: Settings = {
-    level: 'protein',
-    values: 'peptide',
+    level: '',
+    values: '',
     normalization: '',
     method: { name: '' }
   }
@@ -106,20 +109,27 @@ class ProlfquaApp extends LitElement {
   private get planned() {
     return this.custom ?? contrasts(this.samples)
   }
-  private get nested() {
-    return this.methods.find((m) => m.name === this.settings.method.name)?.needs === 'nested'
+  private selectMode(mode: InputMode) {
+    const s = this.settings
+    if (s.values !== mode.values) this.resetPreview()
+    this.modeId = mode.id
+    s.level = mode.level
+    s.values = mode.values
+    if (!mode.methods.includes(s.method.name)) s.method = { name: mode.defaultMethod }
+  }
+
+  private savedMode(settings: Settings) {
+    const { method, values, level, normalization } = settings
+    const model = this.methods.get(method.name)
+    if (!model || !validSettings(model, method) || !this.capabilities!.normalizations.includes(normalization)) return
+    return this.ws!.inputModes.find((mode) =>
+      mode.values === values && mode.level === level && mode.methods.includes(method.name)
+    )
   }
 
   private normalizationLabel(key: string) {
     const label = this.capabilities!.normalizationLabels?.[key]
     return typeof label === 'string' ? label : key
-  }
-
-  private defaultMethod(nested: boolean) {
-    const models = this.methods.filter((m) => (m.needs === 'nested') === nested)
-    const preferred = nested ? 'ropeca_nested' : 'lm_impute'
-    if (!models.length) throw Error('The server has no compatible analysis method for this input.')
-    return { name: (models.find((m) => m.name === preferred) ?? models[0]).name }
   }
 
   connectedCallback() {
@@ -140,8 +150,7 @@ class ProlfquaApp extends LitElement {
         this.settings.normalization = names[0]
       }
       this.examples = examples
-      this.methods = methods
-      if (caps.features.dea) this.settings.method = this.defaultMethod(false)
+      this.methods = new Map(methods.map((m) => [m.name, m]))
       this.capabilities = caps
       const id = location.hash.slice(1)
       if (id) await this.open(await get<Workspace>('Open workspace', workspaces + '/' + id))
@@ -179,7 +188,7 @@ class ProlfquaApp extends LitElement {
     this.qc = qc
     this.groupSummary = undefined
     this.name = this.nextName()
-    if (!ws.levels.peptide && !ws.levels.peptidoform_ion) this.settings.values = 'protein'
+    if (ws.inputModes.length) this.selectMode(ws.inputModes[0])
     document.title = ws.label + ' · prolfqua'
     if (this.active) this.watch()
     void this.draw()
@@ -472,6 +481,9 @@ class ProlfquaApp extends LitElement {
         'Read analysis design',
         this.path + '/dea/' + name + '/request'
       )
+      const mode = this.savedMode(input.settings)
+      if (!mode) throw Error('The saved model, input or settings are unavailable on this server.')
+      this.modeId = mode.id
       this.samples = input.samples
       this.custom = input.contrasts
       this.settings = input.settings
@@ -808,49 +820,29 @@ class ProlfquaApp extends LitElement {
   }
 
   private inputSelector() {
-    const s = this.settings
-    const features = this.ws!.levels
-    const protein = this.ws!.inference ? 'Prozor groups' : 'Proteins'
-    const input = this.nested
-      ? 'nested'
-      : s.level === 'peptide'
-        ? 'peptide'
-        : s.values === 'protein'
-          ? 'software'
-          : 'aggregate'
-    return html`<label
-      >Report and input<select
+    const modes = this.ws!.inputModes
+    return html`<label>Report and input<select
         aria-label="Report and input"
         ?disabled=${!!this.preparing}
         @change=${(e: Event) => {
-          const v = value(e)
-          const prev = s.values
-          s.values = v === 'software' ? 'protein' : 'peptide'
-          s.level = v === 'peptide' ? 'peptide' : 'protein'
-          if ((v === 'nested') !== this.nested) s.method = this.defaultMethod(v === 'nested')
-          if (prev !== s.values) this.resetPreview()
+          this.selectMode(modes.find((m) => m.id === value(e))!)
           this.requestUpdate()
           if (this.tab === 'Normalization') void this.prepare()
         }}
       >
-        ${
-          features.peptide || features.peptidoform_ion
-            ? html` <option value="aggregate" .selected=${input === 'aggregate'}>${protein} · median polish</option>
-                ${this.capabilities!.features.dea && this.methods.some((m) => m.needs === 'nested')
-                  ? html`<option value="nested" .selected=${input === 'nested'}>${protein} · nested model</option>`
-                  : nothing}
-                <option value="peptide" .selected=${input === 'peptide'}>Peptides</option>`
-            : nothing
-        }
-        ${features.protein ? html`<option value="software" .selected=${input === 'software'}>Proteins · software values</option>` : nothing}
-      </select></label
-    >`
+        ${modes.map((m) => html`<option value=${m.id} .selected=${m.id === this.modeId}>${m.label}</option>`)}
+      </select></label>`
   }
 
   private config() {
     const s = this.settings
-    const models = this.methods.filter((m) => (m.needs === 'nested') === this.nested)
-    const fields = models.find((m) => m.name === s.method.name)?.schema.properties ?? {}
+    const mode = this.ws!.inputModes.find((m) => m.id === this.modeId)
+    const model = this.methods.get(s.method.name)
+    if (!mode || !model || !mode.methods.includes(model.name)) {
+      return html`<p class="warning">No compatible model is available for this input.</p>`
+    }
+    const models = mode.methods.map((id) => this.methods.get(id)!)
+    const parametersValid = validSettings(model, s.method)
     const valid =
       this.groupReady &&
       this.planned.length > 0 &&
@@ -873,50 +865,23 @@ class ProlfquaApp extends LitElement {
         <button @click=${() => this.navigate('Normalization')}>Change</button>
       </div>
       <label
-        >Method<select
+        >Method<select aria-label="Method"
           @change=${(e: Event) => {
             s.method = { name: value(e) }
             this.requestUpdate()
           }}
         >
-          ${models.map((m) => html`<option .selected=${m.name === s.method.name}>${m.name}</option>`)}
-        </select></label
-      >
-      <details>
-        <summary>Method settings</summary>
-        ${Object.entries(fields)
-          .filter(([k, p]) => k !== 'name' && p.type !== 'object')
-          .map(([k, p]) => {
-            const choices = p.enum ?? (p.type === 'boolean' ? ['true', 'false'] : null)
-            return html`<label
-              >${k}${
-                choices
-                  ? html`<select
-                      @change=${(e: Event) => {
-                        const v = value(e)
-                        s.method[k] = p.type === 'boolean' ? v === 'true' : v
-                      }}
-                    >
-                      ${choices.map((v) => html`<option .selected=${v === String(s.method[k] ?? p.default)}>${v}</option>`)}
-                    </select>`
-                  : html`<input
-                      .value=${live(String(s.method[k] ?? ''))}
-                      placeholder=${String(p.default ?? 'Default')}
-                      type=${k === 'weights' ? 'text' : 'number'}
-                      @input=${(e: Event) => {
-                        if (!value(e)) delete s.method[k]
-                        else s.method[k] = k === 'weights' ? value(e) : Number(value(e))
-                      }}
-                    />`
-              }</label
-            >`
-          })}
-      </details>
+          ${models.map((m) => html`<option value=${m.name} .selected=${m.name === model.name}
+            >${m.label === m.name ? m.name : m.label + ' · ' + m.name}</option>`)}
+        </select></label>
+      ${model.description ? html`<p class="muted">${model.description}</p>` : nothing}
+      ${modelSettings(model, s.method, () => this.requestUpdate())}
+      ${!parametersValid ? html`<p class="warning">Check the values under Method settings.</p>` : nothing}
       <p class="muted">FDR below 0.1 and absolute log₂ fold change above 1.</p>
       ${!valid ? html`<p class="warning">Use a new name, assign all groups and include at least one contrast.</p>` : nothing}
       <button
         class="primary"
-        ?disabled=${!valid || !!this.busy || !!this.active || !!this.preparing}
+        ?disabled=${!valid || !parametersValid || !!this.busy || !!this.active || !!this.preparing}
         @click=${this.run}
       >
         ${this.active ? 'Analysis in progress' : 'Run analysis'} ${arrow}
@@ -943,7 +908,10 @@ class ProlfquaApp extends LitElement {
           : html`
               <div class="line space">
                 <strong>${job.settings.level} · ${job.settings.normalization} · ${job.settings.method.name}</strong>
-                <button @click=${() => this.newAnalysis(job.name)}>Reuse design</button>
+                ${this.savedMode(job.settings)
+                  ? html`<button @click=${() => this.newAnalysis(job.name)}>Reuse design</button>`
+                  : html`<span class="warning">Cannot reuse this design. The saved model, input or settings are
+                      unavailable on this server.</span>`}
                 <button
                   class="danger"
                   ?disabled=${!!this.active || !!this.busy}
@@ -1100,7 +1068,7 @@ class ProlfquaApp extends LitElement {
   }
 
   private async prepare(calibration = false, pending?: string) {
-    if (this.preparing || !this.groupReady || this.active) return
+    if (!this.modeId || this.preparing || !this.groupReady || this.active) return
     this.previewFailure = undefined
     if (this.preview && (!calibration || this.preview.check?.null)) {
       await this.draw()
@@ -1353,6 +1321,7 @@ class ProlfquaApp extends LitElement {
   }
 
   private normalization() {
+    if (!this.modeId) return html`<p class="warning">No compatible input is available.</p>`
     const s = this.settings
     const selected = this.preview
     return html`<div class="panels">
@@ -1391,7 +1360,7 @@ class ProlfquaApp extends LitElement {
         </div>
         <p class="muted">
           Uses ${s.values} intensities from the included
-          runs${s.values === 'peptide' ? ' before protein aggregation' : ''}.
+          runs.
           ${this.capabilities!.features.dea ? 'This selection carries over to the analysis.' : ''}
         </p>
         ${

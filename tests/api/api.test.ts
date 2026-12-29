@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { app } from './server.ts'
 import { exampleRoot } from '../server.ts'
-import type { Job, Workspace, Sample, QC, MissingGroup } from '../../src/types.ts'
+import type { Method, Job, Workspace, Sample, QC, MissingGroup } from '../../src/types.ts'
 
 test('server reports the shared API version and its supported operations', () => {
   const { caps } = app()
@@ -31,14 +31,13 @@ test('both Zenodo inputs run through the mounted HTTP API on private copies', as
   assert.equal(page.status, 200)
   assert.match(await page.text(), /src="\/prolfqua\/assets\//)
   const methods = await (await api('/methods')).json()
-  const expected = [
-    'binomial_firth_nested', 'binomial_nested', 'deqms', 'deqms_voom', 'firth', 'hurdle_nested',
-    'limma', 'limma_impute', 'limma_voom', 'limma_voom_impute', 'limpa', 'limpa_nested', 'lm',
-    'lm_impute', 'lmer_nested', 'rfit', 'rfit_impute', 'rlm', 'ropeca_nested', 'ropecaV2_nested'
-  ]
-  assert.deepEqual(methods.map((m: { name: string }) => m.name).sort(), expected.sort())
+  const byName = new Map<string, Method>(methods.map((m: Method) => [m.name, m]))
+  assert.ok(byName.size > 0)
+  assert.equal(byName.size, methods.length)
   for (const method of methods) {
-    assert.equal(method.needs, method.name.endsWith('_nested') ? 'nested' : 'aggregated')
+    assert.ok(method.label.trim() && method.package.trim())
+    assert.equal(typeof method.description, 'string')
+    assert.equal(typeof method.needs_log, 'boolean')
     assert.equal(method.schema.properties.name.const, method.name)
   }
   const external = await fetch(url + '/workspaces?example=QExactive_MaxQuant', {
@@ -59,6 +58,15 @@ test('both Zenodo inputs run through the mounted HTTP API on private copies', as
     const ws: Workspace = await (await api('/workspaces?example=' + example.id, 'POST', undefined, 201)).json()
     assert.deepEqual(ws.jobs, [])
     const path = '/workspaces/' + ws.id
+    assert.deepEqual((await (await api(path)).json()).inputModes, ws.inputModes)
+    assert.ok(ws.inputModes.length > 0)
+    assert.equal(new Set(ws.inputModes.map((m) => m.id)).size, ws.inputModes.length)
+    for (const mode of ws.inputModes) {
+      assert.ok(mode.label.trim() && mode.methods.includes(mode.defaultMethod))
+      assert.ok(mode.methods.every((id) => byName.has(id)))
+      const needs = byName.get(mode.defaultMethod)!.needs
+      assert.deepEqual(mode.methods, methods.filter((m: Method) => m.needs === needs).map((m: Method) => m.name))
+    }
     const a: Sample[] = await (await api(path + '/annotation')).json()
     assert.equal(a.length, example.runs)
     const qc: QC = await (await api(path + '/plots/qc')).json()
@@ -105,6 +113,12 @@ test('both Zenodo inputs run through the mounted HTTP API on private copies', as
     await api(path + '/dea/invalid', 'PUT', { ...request, contrasts: [{ name: 'bad', expression: 'fn()' }] }, 422)
     const settings = { ...request.settings, method: { name: 'lm_impute', unknown: true } }
     await api(path + '/dea/invalid', 'PUT', { ...request, settings }, 422)
+    const child = ws.inputModes.find((mode) => byName.get(mode.defaultMethod)!.needs === 'nested')!
+    const peptide = ws.inputModes.find((mode) => mode.level === 'peptide')!
+    for (const method of [{ name: 'unavailable' }, { name: child.defaultMethod }, { name: 'lm', weights: 1 }]) {
+      const invalid = { ...request.settings, method, level: peptide.level, values: peptide.values }
+      await api(path + '/dea/invalid', 'PUT', { ...request, settings: invalid }, 422)
+    }
     const fit = async (name: string) => {
       await api(path + '/dea/' + name, 'PUT', request, 202)
       await api(path, 'DELETE', undefined, 409)

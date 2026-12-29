@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Capabilities } from '../../src/types.ts'
+import type { Capabilities, InputMode } from '../../src/types.ts'
 
 const caps: Capabilities = {
   apiVersion: 1,
@@ -35,13 +35,19 @@ test('an incompatible server cannot open a workspace', async ({ page }) => {
   await expect(page.getByRole('searchbox')).toHaveCount(0)
 })
 
-async function openPicker(page: Page, capabilities: Capabilities) {
+const previewMode = {
+  id: 'preview', label: 'Preview', level: 'protein', values: 'peptide', methods: [] as string[], defaultMethod: ''
+}
+
+async function openPicker(page: Page, capabilities: Capabilities, inputModes: InputMode[] = [previewMode]) {
   const example = {
     id: 'example', label: 'Test benchmark', levels: { peptide: 3 }, runs: 2,
     software: 'Test', source: 'https://example.org', studio: false
   }
-  const ws = { ...example, id: 'a'.repeat(48), jobs: [] }
-  const samples = ['A', 'B'].map((group) => ({ file: group, name: group, group, subject: '', CONTROL: '' }))
+  const ws = { ...example, id: 'a'.repeat(48), jobs: [], inputModes }
+  const samples = ['A', 'B'].map((group) => ({
+    file: group, name: group, group, subject: '', CONTROL: group === 'A' ? 'C' : 'T'
+  }))
   const qc = {
     level: 'peptide', features: 3, complete: 3, unmeasured: 0,
     counts: samples.map(() => ({ peptide: 3 })), missing: [0, 0],
@@ -108,7 +114,8 @@ test('comparison plots use a distinct pair of analyses and one contrast at a tim
   const settings = { level: 'protein', values: 'peptide', normalization: 'log2', method }
   const jobs = ['one', 'two', 'three'].map((name) => ({ name, settings, state: 'done' }))
   const id = 'b'.repeat(48)
-  const ws = { label: 'Comparison', id, jobs, levels: { peptide: 3 }, runs: 2 }
+  const inputModes = [{ ...previewMode, methods: [method.name], defaultMethod: method.name }]
+  const ws = { label: 'Comparison', id, jobs, levels: { peptide: 3 }, runs: 2, inputModes }
   const samples = ['A', 'B'].map((group) => ({ file: group, name: group, group, subject: '', CONTROL: '' }))
   const qc = {
     level: 'peptide', features: 3, complete: 3, unmeasured: 0,
@@ -151,7 +158,7 @@ test('the Julia page keeps API requests and workspace links under its portal pat
     id: 'example', label: 'Julia example', levels: { peptide: 3 }, runs: 2,
     software: 'Test', source: 'https://example.org', studio: false
   }
-  const ws = { ...example, id, jobs: [] }
+  const ws = { ...example, id, jobs: [], inputModes: [previewMode] }
   const samples = ['A', 'B'].map((group) => ({ file: group, name: group, group, subject: '', CONTROL: '' }))
   const qc = {
     level: 'peptide', features: 3, complete: 3, unmeasured: 0,
@@ -204,4 +211,65 @@ test('the Julia client loads every asset from its own server', async ({ page }) 
   await expect.poll(() => logos.evaluateAll((els) =>
     els.every((el) => el instanceof HTMLImageElement && el.naturalWidth > 0))).toBe(true)
   expect(otherAssets).toEqual([])
+})
+
+test('a server can supply new model IDs, defaults, inputs and typed parameters', async ({ page }) => {
+  const features = { ...caps.features, dea: true }
+  const options = [
+    {
+      id: 'site', label: 'Site estimate', level: 'site', values: 'ion', methods: ['alpha', 'beta'], defaultMethod: 'beta'
+    },
+    {
+      id: 'parent', label: 'Parent estimate', level: 'parent', values: 'ion', methods: ['alpha'], defaultMethod: 'alpha'
+    }
+  ]
+  const properties = {
+    name: { type: 'string' },
+    prefix: { type: 'string', default: 'group' },
+    threshold: { type: 'number' },
+    count: { type: 'integer', default: 5 },
+    trim: { type: 'boolean', default: false },
+    basis: { type: 'string', enum: ['log', 'linear'], default: 'log' },
+    key: { type: ['string', 'null'], minLength: 1 },
+    skip: { type: ['number', 'null'] },
+    control: { type: 'object' }
+  }
+  const methods = [
+    { name: 'beta', label: 'Baseline', description: 'Reference fit', schema: { properties: {} } },
+    { name: 'alpha', label: 'Site fit', description: 'Fit child features together.', schema: { properties } }
+  ]
+  await page.route('**/api/methods', (route) => route.fulfill({ json: methods }))
+  await page.route('**/dea/analysis_1', (route) => route.fulfill({ status: 422, json: { error: 'Test only' } }))
+  const { button, example } = await openPicker(page, { ...caps, features }, options)
+  await button(example.label).click()
+  await button('Differential expression').click()
+  const input = page.getByLabel('Report and input')
+  const model = page.getByRole('combobox', { name: 'Method', exact: true })
+  await expect(input.locator('option')).toHaveText(options.map((option) => option.label))
+  await expect(model.locator('option')).toHaveText(['Site fit · alpha', 'Baseline · beta'])
+  await expect(model).toHaveValue('beta')
+  await model.selectOption('alpha')
+  await expect(page.getByText('Fit child features together.')).toBeVisible()
+  await page.getByText('Method settings', { exact: true }).click()
+  const field = (key: string) => page.getByLabel(key, { exact: true })
+  await expect(field('control')).toHaveCount(0)
+  await field('prefix').fill('site_A')
+  await field('threshold').pressSequentially('-0.01')
+  await expect(field('threshold')).toHaveValue('-0.01')
+  await field('count').fill('3.5')
+  await expect(button('Run analysis')).toBeDisabled()
+  await field('count').fill('4')
+  await page.getByRole('combobox', { name: 'trim' }).selectOption('true')
+  await page.getByRole('combobox', { name: 'basis' }).selectOption('linear')
+  await field('Set key to null').check()
+  await expect(field('key')).toBeDisabled()
+  await input.selectOption('parent')
+  await expect(model.locator('option')).toHaveCount(1)
+  await expect(field('prefix')).toHaveValue('site_A')
+  const submission = page.waitForRequest('**/dea/analysis_1')
+  await button('Run analysis').click()
+  expect((await submission).postDataJSON().settings).toEqual({
+    level: 'parent', values: 'ion', normalization: 'log2',
+    method: { name: 'alpha', prefix: 'site_A', threshold: -0.01, count: 4, trim: true, basis: 'linear', key: null }
+  })
 })

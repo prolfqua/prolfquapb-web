@@ -276,6 +276,40 @@ test('a failed null split retries calibration and a lost poll resumes the same j
   assert.ok(polls.length > 1)
 })
 
+test('models and input choices follow the live server catalogue', async ({ app, page, press }) => {
+  await page.goto(app.url)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const ws = page.waitForResponse((res) => res.url().includes('/workspaces?example='))
+  await press(button('Q Exactive'))
+  const { inputModes } = await (await ws).json()
+  await press(button('Differential expression'))
+  const input = page.getByRole('combobox', { name: 'Report and input' })
+  const model = page.getByRole('combobox', { name: 'Method', exact: true })
+  await expect(input.locator('option')).toHaveText(inputModes.map((mode: { label: string }) => mode.label))
+  for (const mode of inputModes) {
+    await input.selectOption(mode.id)
+    await expect(model).toHaveValue(mode.defaultMethod)
+    expect(await model.locator('option').evaluateAll((options: HTMLOptionElement[]) =>
+      options.map((o) => o.value))).toEqual(mode.methods)
+  }
+  await input.selectOption('aggregate')
+  await model.selectOption('lm')
+  await press(page.getByText('Method settings', { exact: true }))
+  const weights = page.getByRole('checkbox', { name: 'Set weights to null' })
+  await weights.check()
+  await input.selectOption('peptide')
+  await expect(model).toHaveValue('lm')
+  await expect(weights).toBeChecked()
+  await input.selectOption('nested')
+  await expect(model).toHaveValue('ropeca_nested')
+  await model.selectOption('limpa_nested')
+  if (app.caps.backend === 'r') {
+    await press(page.getByText('Method settings', { exact: true }))
+    await expect(page.getByLabel('prefix', { exact: true })).toHaveAttribute('type', 'text')
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+})
+
 test('Q Exactive links the volcano to the table, compares two fits and reopens them', async ({ app, page, press }) => {
   await page.goto(app.url)
   const button = (name: string) => page.getByRole('button', { name, exact: true })
@@ -337,12 +371,20 @@ test('Q Exactive links the volcano to the table, compares two fits and reopens t
   await press(button('Scatterplots'))
   await expect(page.locator('.comparison-plot .xtitle')).toHaveCount(2)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.route('**/api/workspaces/*', async (route) => {
+    const response = await route.fetch()
+    const ws = await response.json()
+    ws.jobs.find((job: { name: string }) => job.name === 'analysis_1').settings.method.name = 'retired_model'
+    await route.fulfill({ json: ws })
+  }, { times: 1 })
   await page.reload()
   await press(button('Differential expression'))
   await press(page.getByRole('button', { name: /^Results/ }))
   await button('analysis_1 · done').waitFor()
   await press(button('analysis_1 · done'))
   await page.locator('#grid .tabulator-row').first().waitFor()
+  await expect(page.getByText(/Cannot reuse this design/)).toBeVisible()
+  await expect(button('Reuse design')).toHaveCount(0)
   page.once('dialog', dialog => dialog.accept())
   await press(button('Delete analysis'))
   await expect(button('analysis_1 · done')).toHaveCount(0)
